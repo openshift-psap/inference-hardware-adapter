@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RHAII inventory documents v1alpha1",
+  "type": "object",
+  "required": ["apiVersion", "kind"],
+  "properties": {
+    "apiVersion": {"const": "inventory.rhaii.io/v1alpha1"}
+  },
+  "oneOf": [
+    {
+      "required": ["nodeTypes"],
+      "properties": {
+        "kind": {"const": "NodeTypeCatalog"},
+        "nodeTypes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "nodeSelector"],
+            "properties": {
+              "name": {"$ref": "#/$defs/slug"},
+              "nodeSelector": {
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": {"minLength": 1},
+                "additionalProperties": {"type": "string", "maxLength": 63, "pattern": "^[a-zA-Z0-9]([-a-zA-Z0-9_.]*[a-zA-Z0-9])?$"},
+                "properties": {
+                  "inventory.rhaii.io/node-type": {"$ref": "#/$defs/slug"},
+                  "inventory.rhaii.io/fabric-group": {"$ref": "#/$defs/slug"},
+                  "inventory.rhaii.io/eligible": {"const": "true"},
+                  "inventory.rhaii.io/transport": {"$ref": "#/$defs/transport"},
+                  "inventory.rhaii.io/connectivity": {"const": "all-to-all"},
+                  "inventory.rhaii.io/gpudirect-rdma": {"enum": ["true", "false", "unknown"]},
+                  "inventory.rhaii.io/nvlink": {"$ref": "#/$defs/nvlink"}
+                },
+                "if": {"not": {"propertyNames": {"not": {"pattern": "^inventory\\.rhaii\\.io/"}}}},
+                "then": {"required": ["inventory.rhaii.io/node-type", "inventory.rhaii.io/fabric-group", "inventory.rhaii.io/eligible"]}
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "required": ["observedAt", "groups", "nodes"],
+      "properties": {
+        "kind": {"const": "HardwareInventory"},
+        "observedAt": {"$ref": "#/$defs/time"},
+        "groups": {"type": "array", "items": {"$ref": "#/$defs/group"}},
+        "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}}
+      }
+    }
+  ],
+  "$defs": {
+    "slug": {"type": "string", "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+    "time": {"type": "string", "format": "date-time"},
+    "transport": {"enum": ["ib", "roce"]},
+    "nvlink": {"enum": ["full", "partial", "none", "unknown"]},
+    "group": {
+      "type": "object",
+      "required": ["name", "transport", "connectivity", "evidence"],
+      "properties": {
+        "name": {"$ref": "#/$defs/slug"},
+        "transport": {"$ref": "#/$defs/transport"},
+        "connectivity": {"enum": ["all-to-all", "failed", "unknown"]},
+        "evidence": {"enum": ["declared", "validated", "failed", "unknown"]}
+      },
+      "oneOf": [
+        {"properties": {"connectivity": {"const": "all-to-all"}, "evidence": {"enum": ["declared", "validated"]}}},
+        {"properties": {"connectivity": {"const": "failed"}, "evidence": {"const": "failed"}}},
+        {"properties": {"connectivity": {"const": "unknown"}, "evidence": {"const": "unknown"}}}
+      ]
+    },
+    "node": {
+      "type": "object",
+      "required": ["uid", "observedAt", "nodeType", "fabricGroup", "eligible"],
+      "properties": {
+        "uid": {"type": "string", "minLength": 1},
+        "observedAt": {"$ref": "#/$defs/time"},
+        "nodeType": {"$ref": "#/$defs/slug"},
+        "fabricGroup": {"$ref": "#/$defs/slug"},
+        "eligible": {"type": "boolean"},
+        "registration": {"enum": ["dma-buf", "peermem", "unknown"]},
+        "mofed": {"enum": ["present", "absent", "unknown"]},
+        "gpudirectRDMA": {"type": ["boolean", "null"]},
+        "evidence": {"enum": ["declared", "expected", "validated", "unsupported", "failed", "unknown"]},
+        "nvlink": {"$ref": "#/$defs/nvlink"},
+        "ports": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+      },
+      "allOf": [
+        {
+          "if": {"required": ["gpudirectRDMA"], "properties": {"gpudirectRDMA": {"const": true}}},
+          "then": {"required": ["registration", "evidence"], "properties": {"registration": {"enum": ["dma-buf", "peermem"]}, "evidence": {"enum": ["declared", "expected", "validated"]}}}
+        },
+        {
+          "if": {
+            "required": ["registration"],
+            "properties": {"registration": {"const": "dma-buf"}},
+            "anyOf": [
+              {"properties": {"eligible": {"const": true}}},
+              {"required": ["gpudirectRDMA"], "properties": {"gpudirectRDMA": {"const": true}}}
+            ]
+          },
+          "then": {"required": ["mofed"], "properties": {"mofed": {"const": "present"}}}
+        }
+      ]
+    }
+  }
+}
