@@ -1,6 +1,25 @@
 # Hardware inventory contract · proposed v1alpha1
 
-This design defines the proposed wire format for the [shared adapter](distributed-inference-inventory.md). The existing [JSON Schema](hardware-inventory-v1alpha1.schema.json) covers `NodeTypeCatalog` and `HardwareInventory`. The companion `DeploymentProfile` below is a design sketch only. Phase 0 supplies the catalog and profile statically. The later RHAII publisher produces the private inventory. These are proposed documents, not installed Kubernetes CRDs.
+This design defines the proposed contracts for the [shared adapter](distributed-inference-inventory.md). The existing [JSON Schema](hardware-inventory-v1alpha1.schema.json) covers the initial `NodeTypeCatalog` and `HardwareInventory` examples only. The design below extends that draft. These are logical documents, not installed Kubernetes CRDs.
+
+## Document boundaries
+
+Use `apiVersion` and `kind` for every document. Profile references resolve by name and approved content revision within the target cluster. Phase 0 may resolve them from static inputs; it does not require a service for each document.
+
+| Document | Responsibility and minimum content |
+|---|---|
+| `HardwareInventory` | Private observations keyed by Node UID, observation time, scoped device facts, source evidence and conflicts. |
+| `HardwareProfile` | Reusable hardware requirements: accelerator variant, count, memory, partition/sharing mode, peer connectivity, CPU and memory. This is an adapter concept, not a dependency on the RHOAI resource of the same name. |
+| `NetworkProfile` | Reusable network capabilities: adapter, transport, port count, link speed and required RDMA features. An explicit `none` profile means no RDMA requirement, not unknown networking. |
+| `FabricGroup` | Administrative reachability domain: selector, resolved node UIDs, participating ports, transport and connectivity evidence. |
+| `DeploymentProfile` | Compose hardware and network profile references, a fabric group for distributed RDMA, and approved resource bindings per role. `spec.nodeType` identifies the catalog entry. |
+| `NodeTypeCatalog` | Sanitized class names and nonempty selectors visible to consumers. Keep publication revision in catalog metadata. |
+| `CompatibilityResult` | Class, evaluated revision, decision, reasons, warnings and visible conflicts. |
+| `ManifestAdaptationRequest` | Pinned platform artifact or supported evaluated configuration, target class, expected profile revision and allowed site inputs. Separate from the intent-only sizing handoff. |
+| `ManifestAdaptationResult` | Compatibility result and input revisions; on success also the exact adapted manifest, digest and field-level diff. No deployable object on a blocking result. |
+| `ValidationReport` | Reserved for later active measurements. No Phase 0 dependency. |
+
+One `h200-8` hardware profile can pair with `roce-8x200g`, `ib-8x400g` or `none` to form distinct deployment classes. A `none` profile needs no fabric group. Two pools with identical equipment but separate fabrics remain distinct. A profile describes capabilities; a group describes which endpoints can communicate.
 
 ## 1. Shared Playbooks and ConfigIQ projection
 
@@ -29,16 +48,12 @@ The catalog remains minimal. The cluster-side adapter resolves `spec.nodeType` a
 {
   "apiVersion": "inventory.rhaii.io/v1alpha1",
   "kind": "DeploymentProfile",
-  "metadata": {"name": "janus-kimi-reference", "revision": "fixture-1"},
+  "metadata": {"name": "synthetic-kimi-composite", "revision": "fixture-1"},
   "spec": {
     "nodeType": "h200-8-roce-a",
-    "hardware": {
-      "accelerator": "NVIDIA-H200",
-      "acceleratorsPerNode": 8,
-      "nodeCount": 2,
-      "nvlink": "full"
-    },
-    "network": {"transport": "roce", "connectivity": "all-to-all"},
+    "hardwareProfileRef": {"name": "h200-8", "revision": "fixture-1"},
+    "networkProfileRef": {"name": "roce-8x200g", "revision": "fixture-1"},
+    "fabricGroupRef": {"name": "roce-a", "revision": "fixture-1"},
     "bindings": [
       {"role": "leader", "mode": "composite", "resources": {"composite.dra.io/gpu-nic-pair": 8}},
       {"role": "worker", "mode": "composite", "resources": {"composite.dra.io/gpu-nic-pair": 8}}
@@ -47,9 +62,71 @@ The catalog remains minimal. The cluster-side adapter resolves `spec.nodeType` a
 }
 ```
 
-`bindings` describes per-pod accelerator and network allocation, not CPU or memory overrides. Use one binding per required role. `resources` maps extended resource names to positive integer units; `claimTemplates` and `attachments` are approved project-local references. `shared`, `sriov`, `dra`, `composite` and `device-plugin` describe allocation semantics, not hardware models. Resolve references, check each role and reject duplicate writers, including admission injection. A DRA claim may own GPU, NIC or both. Never double request a device. Only declared and supported mappings may render; schema validity alone cannot assert equivalence. For a non-networked recipe omit `network`; distributed RDMA requires a matching group and transport. Keep credentials out of these documents.
+`bindings` describes per-pod accelerator and network allocation, not CPU or memory overrides. Use one binding per required role. `resources` maps extended resource names to positive integer units; `claimTemplates` and `attachments` are approved project-local references. `shared`, `sriov`, `dra`, `composite` and `device-plugin` describe allocation semantics, not hardware models. Resolve references, check each role and reject duplicate writers, including admission injection. A DRA claim may own GPU, NIC or both. Never double request a device. Only declared and supported mappings may render; schema validity alone cannot assert equivalence. For `none`, omit `fabricGroupRef`; distributed RDMA requires a matching group and transport. Keep credentials out of these documents.
 
-The adapter returns compatible class IDs or a specific mismatch/unknown reason. Match the exact Playbooks hardware requirements or evaluated ConfigIQ system against trusted catalog mappings, not slug text. If a site requests different performance settings, carry the pinned Playbooks reference and explicit user changes into sizing instead of modifying the original recipe.
+The composite example describes the source allocation. For the Janus shared RDMA target, both roles must consume the full node's dedicated GPU set. The administrator supplies the RDMA quantity and confirms full required NIC exposure. The platform does not enforce individual GPU–NIC alignment. Never derive the quantity from the pair count. Before release, discovered candidates require administrator approval of the exact revision.
+
+The adapter returns compatible class IDs or a specific mismatch/unknown reason. Match Playbooks requirements or evaluated ConfigIQ systems against trusted catalog mappings, not slug text. The initial sizing handoff passes only model and user intent; ConfigIQ collects SLOs. Keep profile and recipe details out of the handoff.
+
+### Shared RDMA versus SR-IOV
+
+The administrator-approved binding specifies **units per pod per resource key**, independently for each role. For SR-IOV, propose one VF per participating physical port as the starting policy, subject to administrator approval. Separate what a node advertises, what each pod consumes and which physical ports it must reach. A resource name such as `nvidia.com/roce` does not identify the allocation model. The Janus value `1` is not a default. See the [Kimi-K3 allocation matrix](research/r1-adaptation-matrix.md#network-allocation-per-serving-container).
+
+| Site configuration | Node inventory | Pod requirement | Effective request per pod |
+|---|---|---|---|
+| Janus shared RDMA | Eight interfaces, eight shared slots | One share exposes the verbs devices; eight host-device NAD selections | One shared unit |
+| SR-IOV, dedicated pool per port | Eight ports, eight VFs per port | One VF on each port | Eight keys × 1 VF |
+| SR-IOV, one aggregate pool | Same 64 VFs | Eight VFs with no distribution requirement | One key × 8 VFs |
+| SR-IOV, full VF set | Same 64 VFs | Explicitly require all eight VFs on each of eight ports | Eight keys × 8 VFs, or one key × 64 if the pool contains exactly the required set |
+
+For example, the following illustrative `resources` map is for **one** GPU-serving container in a role binding. Each network key selects a distinct physical port's VF pool. Substitute actual site keys.
+
+```yaml
+resources:
+  nvidia.com/gpu: 8
+  example.com/roce-p0: 1
+  example.com/roce-p1: 1
+  example.com/roce-p2: 1
+  example.com/roce-p3: 1
+  example.com/roce-p4: 1
+  example.com/roce-p5: 1
+  example.com/roce-p6: 1
+  example.com/roce-p7: 1
+```
+
+For SR-IOV device-plugin bindings, specify the required port set, VF quantity per port or pool, NAD selection per requested VF, target container and resource writer (manifest or admission). Sum VF selections per key **within that container**. For manifest-owned extended resources emit matching requests and limits. For admission-owned resources verify the admitted counts instead of injecting again. DRA claim allocations must not be counted a second time as extended resources.
+
+Eight VFs from a pooled resource do not guarantee one VF from each of eight ports. When coverage matters, require distinct per-port pools or another verified placement guarantee. Otherwise report `missing_binding`. Never consume the full 64 merely because they exist. Check that the required devices, attachments and per-port capacity fit concurrently on each target node, including other roles and rollout overlap. For example, eight pods taking one VF from each of eight ports consume 64 VFs **in total**, not per pod. Report a capacity mismatch if a known pool cannot meet demand.
+
+### Compatibility results
+
+**RoCE binding requirement:** every participating RoCE interface on every role must have an approved Multus NetworkAttachmentDefinition (NAD) selection. Map each required port to its network and intended pod interface; verify the reference resolves in the project and that the mapping works on every eligible node. An extended resource, DRA allocation or default pod network cannot replace a NAD. A shared allocation may expose many verbs devices; do not multiply shared requests by the attachment count. If the mapping is incomplete, report `missing_binding` for the affected role and omit the deployable manifest. An unsupported attachment mechanism is `unsupported_binding`. See [Janus pod evidence](research/r1-multus.md).
+
+Return a decision per candidate class with a list of reasons. Each reason identifies the affected role, field, code, severity and plain-language explanation, with expected and observed values when safe to disclose. Return all relevant mismatches. Do not encode suggested actions, button labels or retry instructions in the API. The following vocabulary is a design proposal; it does not change the inventory JSON Schema.
+
+| Decision | Example reason codes | Meaning |
+|---|---|---|
+| `compatible` | `network_speed_below_reference` (warning only) | All hard requirements match. Lower link speed alone warrants a warning and an optional ConfigIQ prompt in the UI. |
+| `mismatch` | `accelerator_variant`, `partition_mode`, `gpu_interconnect`, `gpus_per_node`, `target_exceeds_recipe` | Known accelerator, topology or layout difference. |
+| `mismatch` | `network_adapter`, `transport`, `rdma_capability`, `fabric_connectivity` | Required network adapter or capability differs. A speed warning cannot override these mismatches. |
+| `mismatch` | `runtime_version`, `platform_version`, `precision` | Known execution requirement differs. |
+| `mismatch` | `insufficient_nodes`, `insufficient_gpus`, `insufficient_cpu`, `insufficient_memory` | The installed eligible configuration cannot satisfy the requested roles jointly. This is not a measure of transient utilization. |
+| `indeterminate` | `missing_binding`, `missing_evidence`, `conflicting_evidence`, `provider_unavailable` | Cannot establish a match. Identify the missing or disputed fact; never prescribe an inventory refresh by default. |
+| `unsupported` | `unsupported_layout`, `unsupported_binding` | The adapter cannot represent the target. |
+
+An access denial is a separate authorization response, not an empty catalog. A known blocker prevents Quick deploy even when other checks produce warnings. For example, two matching eight-GPU nodes with slower links can still qualify; two sixteen-GPU nodes cannot use the eight-GPU whole-node substitution. Direct larger target layouts to ConfigIQ. Whether unused additional matching nodes outside the requested layout should count as surplus is still open.
+
+### Source authority and visible conflicts
+
+| Question | Primary evidence |
+|---|---|
+| Local device identity, memory, topology, NIC characteristics | RHAII discovery, scoped to guest or physical host |
+| Allocatable quantities and GPU sharing | Node status and GPU Operator configuration, respectively |
+| Resource pools, advertised devices and attachments | Network/SR-IOV operator policies, complete ResourceSlice pools and NADs, respectively |
+| Fabric membership and resource equivalence | Administrator-approved definitions |
+| Measured behavior | Matching RHAII active validation records |
+
+Conflicts must be prominent to users, even when nonblocking. Identify what disagrees, which requirement is affected and whether deployment can proceed. Expose sanitized explanations, not private device identifiers. Block only configurations relying on the disputed fact. For example, unresolved NIC affinity need not block a single-node recipe that does not use RDMA. Do not bury conflicts in logs or encode a prescribed user action. Exact UI placement remains open.
 
 ## 2. GPUDirect RDMA support matrix
 
@@ -61,9 +138,21 @@ The adapter returns compatible class IDs or a specific mismatch/unknown reason. 
 | `peermem` | Compatible OFED and `nvidia_peermem` | Evaluate independently of DMA-BUF. |
 | Unknown registration | Any | Do not advertise a GPUDirect-required class. |
 
-An administrator may supply `gpudirectRDMA: true` for an otherwise supported configuration. Preserve `declared` separately from `expected` (passive) and `validated` (successful active GPU-buffer transfer). Explicit failures take precedence. Match the installed stack, not just operator intent.
+Retain passive observations, administrator declarations and active measurements independently with their reasons and timestamps. The report's `gpudirectRDMA` and `evidence` show the effective result and its basis, not the entire evidence history. Match the installed stack, not just operator intent.
+
+| Condition | Effective result for a GPUDirect requirement |
+|---|---|
+| Unsupported registration stack or known active failure | Block. A positive declaration cannot waive either. Surface contradictory evidence. |
+| Administrator explicitly disables capability | Disabled even if observed or measured as supported. |
+| Positive declaration contradicts a negative observation | Visible conflict; withhold the capability until resolved. |
+| Matching GPU-buffer test passed on a supported stack | Validated, even if other passive evidence was incomplete. |
+| Passive evidence incomplete, administrator declares support on a supported stack | Declared, not measured. |
+| Passive checks support it; no declaration or measurement | Expected. |
+| Otherwise | Unknown. |
 
 ## 3. Mandatory fabric invariant
+
+Each node may belong to **zero or one** fabric group. Reject overlapping assignments by resolved Node UID; never pick the first selector or silently assign both. Withhold affected fabric-dependent matches until corrected. Multi-group membership is deferred.
 
 For each ordered pair of distinct nodes **A → B**, every participating port of A must reach every participating port of B. For two eight-port nodes this is 64 source/destination combinations in each direction. Exclude management interfaces. One failed combination invalidates that grouping. A matching rail index, shared subnet or one passing path does not suffice.
 
@@ -83,7 +172,7 @@ Proposed prefix `inventory.rhaii.io/` (confirm ownership before installation). V
 | `nvlink` | `full`, `partial`, `none`, `unknown` | Observed connectivity among participating GPUs, not bandwidth. |
 | `eligible` | `true`, `false` | Final membership for the declared workload class. Missing means not selectable. |
 
-Only the first two identifiers and `eligible=true` are required in the generated selector. The publisher must evaluate all other conditions first. Eligibility requires matching hardware, homogeneous transport, all-to-all connectivity and the capabilities required by that class. A multi-node request needs at least two distinct eligible nodes. A node type alone is not a fabric boundary.
+Generated distributed selectors require `node-type`, `fabric-group` and `eligible=true`. For `none`, omit fabric constraints and require a selector that identifies exactly the approved class. Do not create a fictitious fabric. The publisher checks class requirements before enabling membership. A multi-node request needs at least two distinct eligible nodes. A node type alone is not a fabric boundary.
 
 ## 5. Central report and evolution
 
@@ -116,6 +205,15 @@ Store `report.json` in one proposed ConfigMap, `rhaii-validation/hardware-invent
 }
 ```
 
-Illustrative single record, not a complete distributed deployment. Group names and node UIDs must be unique. Resolve each `fabricGroup` against `groups[].name`; derive the transport and connectivity labels from that group. Reject conflicting records or an eligible node in a failed/unknown group. These cross-record checks belong to the publisher. Replace old membership on rerun. Rerun after cluster changes; no background refresh or TTL.
+Illustrative single record, not a complete distributed deployment. Group names and node UIDs must be unique. Resolve each assigned `fabricGroup` against `groups[].name`; derive the transport and connectivity labels from that group. Reject incompatible group assignments for distributed classes. These cross-record checks belong to the publisher.
+
+### Approval and publication
+
+1. Rerun after cluster changes. Use a timestamp for observation time and a content hash for the revision. Hash normalized decision inputs, including profile requirements, membership, participating ports, effective capabilities, declarations, selectors and bindings. Exclude refresh timestamps and incidental ordering.
+2. Require administrator approval for initial publication and material changes only. An unchanged rerun refreshes timestamps without a new approval. A known failure immediately suppresses affected classes; do not wait for approval to stop advertising them.
+3. Suppress affected classes before changing membership. Publish the approved report and reconcile labels, including removal of obsolete membership. Verify the resulting selectors and revision before exposing the new catalog entries.
+4. On partial failure or revision mismatch, keep affected entries unavailable and report the reason. Unaffected classes remain usable. Reject stale reviews. Resume after a successful reconciliation. No TTL, continuous watcher or automatic rollback to stale membership.
+
+**Schema follow-up:** the draft JSON Schema still requires fabric membership on every node and covers only the initial effective evidence fields. Before implementation, reconcile optional fabric membership, separate evidence records, revision metadata and managed versus static selector validation with this design.
 
 Keep `apiVersion`, `kind`, names, field types and semantics stable. Omitted optional evidence means unavailable, not false or zero. Readers ignore unknown optional fields, reject unknown major/schema versions and never infer eligibility from unfamiliar states. Add optional fields compatibly; use a new version for required fields, changed meanings or incompatible enum changes. Keep provider-specific observations out of the ConfigIQ contract.

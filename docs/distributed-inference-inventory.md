@@ -1,15 +1,17 @@
 # Shared hardware inventory adapter · Inference Playbooks and ConfigIQ
 
-17 December 2026 · Proposed design. **One cluster-aware deployment path, two ways to choose the configuration.** The first use case is [Kimi-K3 on two H200 nodes](phase-0-multi-node-manifests.md). The Janus observations below are a read-only snapshot from December 16, not a deployment result.
+17 December 2026 · Proposed design. **One cluster-aware deployment path, two ways to choose the configuration.** The first use case is [Kimi-K3 on two H200 nodes](phase-0-multi-node-manifests.md). The December 16 Janus inventory below predates the [December 17 network validation and persistent NADs](research/README.md).
 
 ## User journey
 
-Start with a model and a versioned Inference Playbooks recipe. Show both actions when supported. The deciding factor is whether the recipe can be used unchanged, not deployment size. A compatible 64-GPU recipe can be a quick deployment; a single-GPU request with new latency targets can require sizing.
+Start with a model and the user's intent. As soon as Playbooks determines there is no suitable recipe, hand off to ConfigIQ without requiring recipe selection. When a matching recipe exists, offer Quick deploy and customization. A compatible 64-GPU recipe can be a quick deployment; a single-GPU request with new latency targets can require sizing.
 
 | User choice or match result | Action |
 |---|---|
 | **Quick deploy** · requirements satisfied | Select a compatible class, collect missing site choices, adapt the pinned platform manifest, review and confirm. No simulation required. |
-| **Customize with ConfigIQ** · user chooses it or the recipe needs changes | Carry the recipe and workload context into sizing. Use the evaluated configuration and supported renderer, then the same site binding and review. Never silently change TP, PP, replicas, precision or engine. |
+| Matching capabilities but lower network speed | Warn that recipe performance may differ. Keep Quick deploy available and prompt the user to explore ConfigIQ. |
+| More accelerators in the target layout than the recipe uses | Direct the user to ConfigIQ rather than silently expanding the recipe or leaving GPUs unused within a whole-node pod. |
+| **Size with ConfigIQ** · no suitable recipe, or the user chooses customization | Pass only model identity and explicit user intent. Prompt for service-level objectives (SLOs) before sizing. Use the evaluated configuration and supported renderer, then the same site binding and review. |
 | Missing evidence, permission, storage or network binding | Explain the specific blocker. Do not claim incompatibility from missing evidence or assume the simulator can resolve a cluster access problem. |
 | Unsupported target | Offer an alternative recipe or supported sizing path. Never fabricate support, publish a partial manifest or silently fall back. |
 
@@ -17,15 +19,18 @@ Reasons to customize include a different GPU type or count, node layout, concurr
 
 ```mermaid
 flowchart TD
-  IPB["Playbooks: model and pinned recipe"] --> Match["Compare requirements with approved classes"]
+  IPB["Playbooks: model and intent"] --> Lookup{"Suitable recipe?"}
+  Lookup -->|No| IQ["ConfigIQ: ask for SLOs and size"]
+  Lookup -->|Yes| Match["Compare recipe with approved classes"]
   Static["Phase 0: static inputs"] --> Adapter["Inventory adapter"]
   RHAII["RHAII: observations and declarations"] --> Adapter
   K8s["Site policy and Kubernetes resources"] --> Adapter
   Adapter --> Match
   Match -->|Compatible| Quick["Quick deploy: preserve platform manifest"]
-  Match -->|Customize| IQ["ConfigIQ: size and render evaluated intent"]
+  Match -->|Customize or known mismatch| IQ
+  Match -->|Incomplete evidence| Block["Report the reason"]
   Quick --> Bind["Shared site binding and manifest diff"]
-  IQ --> Bind
+  IQ -->|Supported evaluated output| Bind
   Adapter --> Bind
   Bind --> Review["Dashboard review and confirmation as caller"]
   Review --> Native["Native RHOAI lifecycle"]
@@ -34,23 +39,56 @@ flowchart TD
 ## Responsibilities and data flow
 
 1. **Playbooks** owns recipe identity, maturity, platform overrides, pinned artifacts and benchmark provenance. Use the platform-specific output of its renderer. A contributed recipe is not automatically qualified on every cluster.
-2. **Inventory adapter** joins trusted class membership, hardware facts and site resource bindings behind a caller-authorized boundary. It exposes the [stable catalog and deployment profile](hardware-inventory-contract.md) without exposing raw topology. Deny unauthorized access; distinguish no match, unknown evidence and unavailable providers. Compare per-role requirements jointly, never add overlapping device-plugin and DRA pools or promise free capacity.
-3. **ConfigIQ handoff** carries recipe ID and immutable revision, model ID and revision, platform, hardware profile, workload, quantization, engine/version, parallelism, relevant settings, benchmark references and authorized class choices. Resolve the pinned recipe rather than placing arbitrary manifests or credentials in a link. Preserve unsupported settings visibly. Label benchmark data **measured on the original recipe** and simulation data **estimated for the customized configuration**; neither is a measurement of the target cluster.
+2. **Inventory adapter** joins trusted class membership, hardware facts and private site bindings. It exposes the [approved catalog and compatibility results](hardware-inventory-contract.md#compatibility-results) without exposing raw topology. Compare per-role requirements jointly, never add overlapping device-plugin and DRA pools or promise free capacity.
+3. **ConfigIQ handoff** uses the same minimal input with or without a recipe. For example, “serve Kimi-K3 for interactive chat” transfers the model and use case. ConfigIQ asks for targets such as concurrency, TTFT and inter-token latency. Do not inherit benchmark values as targets, or import recipe flags, hardware, parallelism, credentials or the site profile. Resolve authorized classes separately. A versioned recipe reference is a future convenience, never required. Keep published measurements distinct from simulation estimates.
 4. **Shared deployment adapter** applies a bounded set of site substitutions on either path. Preserve model identity, runtime digest (or verified mirror), flags, precision, role layout, GPU counts, CPU/memory requirements and routing semantics. Bind namespace, name, approved selector, equivalent storage, secret references, tolerations, resource keys, claims and network attachments. Show every change. Require explicit equivalence for resource or transport substitutions; no arbitrary YAML patching. ConfigIQ sizing math stays in AISimulators.
-5. **Dashboard** rechecks caller permissions and selected class at review and submit. Bind confirmation to the exact adapted object and input revisions. Changed inputs require fresh review. Keep credentials outside the iframe and hosted services. Show creation separately from readiness, then list only verified originating deployments with status and native links. Editing, scaling, redeployment and deletion belong to RHOAI.
+5. **Dashboard** owns Kubernetes server-side dry-run, confirmation, creation and status using the signed-in user's RBAC. Recheck caller permissions and selected class at review and submit. Bind confirmation to the exact adapted object and input revisions. Changed inputs require fresh review. Keep credentials outside the iframe and hosted services. Show creation separately from readiness, then list only verified originating deployments with status and native links. Editing, scaling, redeployment and deletion belong to RHOAI.
+
+### Access and portability
+
+Initially, all authorized dashboard users can see all administrator-approved, sanitized hardware classes and their selectors. No Node LIST permission is required to browse that catalog. Visibility grants no permission to consume resources or deploy. Raw reports, private profiles and approval rights remain restricted. Later, an optional RHOAI integration can narrow visibility using HardwareProfiles and project permissions.
+
+The library must work independently of RHOAI on Kubernetes and OpenShift. A caller can supply static documents without a dashboard or AI operator. A future RHAII Cluster Validation integration may reuse the library or expose compatible capabilities through its API. Platform-specific rendering still requires a compatible target.
+
+### Serving configuration ownership
+
+Quick deploy preserves the pinned Playbooks recipe without consulting ConfigIQ. Customization uses ConfigIQ's independently evaluated configuration. The adapter checks the selected artifact against the cluster and applies approved site bindings. Neither path requires comparing or merging serving arguments across sources.
+
+**Deferred to ConfigIQ:** how to supply model-specific functional arguments such as tool-call and reasoning parsers. The [R4 comparison](research/r4-reconciliation.md) is background research, not an adapter acceptance gate.
+
+## Packaging and approval
+
+Start with a core library, a CLI and an optional REST wrapper. The adapter checks inputs, matches classes and returns reasons, warnings and, for a supported binding, the adapted object and diff. No adapter deploy command or submission endpoint. Keep Kubernetes reads, authentication, publication and submission outside the core. A future operator can reconcile inventory through the same library without taking ownership of workload deployment.
+
+Initially the site administrator authors and approves the exact resource mapping. **Before release**, discovery must propose mappings for administrator review. Only an approved revision may be used; changes require renewed approval. Neither discovery nor a successful test implicitly authorizes a mapping.
 
 ## Delivery phases
 
 | Phase | Deliverable | Exit condition |
 |---|---|---|
-| **0 · Static manifest generation** | [Kimi-K3 PP2 × TP8](phase-0-multi-node-manifests.md) with a static catalog and approved site profile | Offline manifest and diff preserve one two-node group. Demonstrate compatibility, missing binding and customization cases. No live writes. |
+| **0 · Live Janus proof** | [Kimi-K3 PP2 × TP8](phase-0-multi-node-manifests.md) with a static catalog and administrator-defined whole-node shared RDMA binding | Review the diff, deploy one two-node group, observe readiness and obtain a successful inference response. |
 | **1 · Passive discovery** | RHAII collects GPU, NIC, CPU, NUMA, PCIe, NVLink and GPUDirect evidence without benchmarks | Compare Janus guest-visible evidence with a bare-metal snapshot. Preserve unknowns and provenance without requiring DRA or LLDP. |
-| **2 · Classification and publication** | RHAII and administrators classify homogeneous groups; inventory adapter resolves Kubernetes bindings and publishes approved selectors | Validate label matrix, manual declarations, timestamped central report, provider parity, revocation and rerun after changes. Same catalog as Phase 0. |
+| **2 · Classification and publication** | RHAII and administrators classify homogeneous groups; adapter proposes resource mappings for administrator approval | Verify revision-bound approval, labels, declarations, timestamped report, provider parity, revocation and reruns. Same catalog as Phase 0. |
 | **3 · Integrated deployment** | Playbooks Quick deploy and ConfigIQ customization share matching, binding, review and submission | Demonstrate both routes as a restricted user, including stale selections, native handoff and unsupported shapes. Qualify wide-EP and P/D independently. |
 | **4 · Optional active validation** | RHAII RDMA ping mesh and GPU-buffer transfer checks | Distinguish declared from verified evidence. No collective or latency benchmarks. Optional later `nixlbench` for KV transfer. |
 | **5 · Optional placement optimization** | Topograph IB discovery; evaluate administrator-defined IB/RoCE paths and scheduler integration | Correlate HCA ports and rails before optimizing placement. Never relax all-to-all eligibility. |
 
-Phases 1–2 can develop against fixtures in parallel. Phases 4–5 are not prerequisite services. This phase model supersedes earlier plans that required continuous inventory watches, benchmark thresholds or fabric topology for initial deployment.
+Phases 1–2 can develop against fixtures in parallel. Phases 4–5 are not prerequisite services. Phase 0 is the adapter repository transfer milestone, not full release qualification.
+
+### Phase 1 ownership
+
+Develop passive discovery on the [RHAII validation fork](https://github.com/thameem-abbas/rhaii-cluster-validation/tree/feat/passive-hardware-inventory), starting from [upstream 76d83b7](https://github.com/opendatahub-io/rhaii-cluster-validation/commit/76d83b75f5e7c13c0a74e2979011cba9df4c0a13). The adapter consumes snapshots rather than implementing a second collector. Record the fork revision used for each result. Seek upstream maintainer acceptance independently; distinguish fork capabilities from features available in a released validator.
+
+### First-release scope
+
+| Area | Required coverage |
+|---|---|
+| Serving layouts | Single-node aggregate including non-RDMA, multi-node pipeline parallelism, multi-node data parallelism and wide expert parallelism. Qualify prefill/decode separately when supported. |
+| Resource mappings | Standard GPU resources with shared RDMA (whole-node GPU pods) and SR-IOV/Multus. Composite DRA is the reference. NVIDIA GPU DRA with `dra.net` or `dra-driver-sriov` is optional. |
+| Fabrics | Both RoCE and InfiniBand. Run the broad distributed matrix on RoCE and a minimal representative subset on IB. Record tested combinations individually rather than implying every layout works on both. |
+| Accelerators | NVIDIA first. Other vendors are deferred. |
+
+**Proposed minimum IB check:** a cluster owner with access runs one two-node pipeline-parallel deployment using an approved IB binding. Record manifest changes, actual IB device exposure on both roles, evidence the runtime selected IB, readiness and a successful inference response. A dry-run or a response over TCP alone does not demonstrate IB. Keep IB qualification pending until the owner supplies evidence. This does not require a bandwidth benchmark or block the Phase 0 transfer.
 
 ## Hardware policy and evidence
 
@@ -119,7 +157,7 @@ Use one optional Kubernetes DRA reader and small driver-specific attribute decod
 
 For DRA, use `spec.driver` to select the decoder, **not** attribute prefixes or DeviceClass names. Expand unqualified keys in the driver's domain. Prefer `resource.kubernetes.io/pciBusID` and `resource.kubernetes.io/pcieRoot` where present; flag conflicting aliases. Read only complete current pools, key logical devices by driver/pool/device, and resolve node scope explicitly. Join claims by allocation identity, not by hardware count. A published device does not prove it is free, allocated or attached.
 
-For [dra-driver-sriov modes](https://github.com/k8snetworkplumbingwg/dra-driver-sriov/blob/c8259e28247d3f3783c324a11a15d63c3b2d785b/README.md), distinguish `STANDALONE` from `MULTUS`. Inspect `SriovResourcePolicy` and `DeviceAttributes` for exposure intent, not physical totals. In Multus mode resolve advertised `k8s.cni.cncf.io/resourceName` and `deviceID` and any explicit NAD namespace/name against the actual attachment. Do not require a NAD for standalone mode. Verify observed claim and pod status separately.
+For [dra-driver-sriov modes](https://github.com/k8snetworkplumbingwg/dra-driver-sriov/blob/c8259e28247d3f3783c324a11a15d63c3b2d785b/README.md), distinguish `STANDALONE` from `MULTUS`. Inspect `SriovResourcePolicy` and `DeviceAttributes` for exposure intent, not physical totals. In Multus mode resolve advertised `k8s.cni.cncf.io/resourceName` and `deviceID` and any explicit NAD namespace/name against the actual attachment. Standalone devices remain discoverable but cannot by themselves satisfy the [mandatory Multus binding for RoCE](hardware-inventory-contract.md#compatibility-results). Verify observed claim and pod status separately.
 
 **Parity checks:** run the same consumer against no DRA, dra.net alone, SR-IOV DRA alone (both modes), and overlapping sources. Include two VFs sharing a PF, unknown NUMA, incomplete pools and repeated PCI addresses on different nodes. Removing composite must not change physical counts. The SR-IOV mapping is source-reviewed, not yet observed on Janus.
 
