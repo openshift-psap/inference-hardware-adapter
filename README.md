@@ -23,6 +23,10 @@ Incubate under `thameem-abbas`. The proposed transfer target is `openshift-psap/
 - [ ] Reproduce the pinned Kimi-K3 reference offline. Review the manifest diff for both roles, preserving the checkpoint, runtime, parallelism and resource requirements.
 - [ ] Demonstrate a compatible profile, a missing network binding and a customization request. Confirm that a shared RDMA resource count alone cannot establish equivalence to composite GPU–NIC pairs.
 - [ ] Review the catalog and site-binding boundary with both consumer projects. Record known limitations and the tested revisions.
-- [ ] Confirm receiving maintainers, licensing and repository visibility with `openshift-psap`.
+- [ ] Confirm receiving maintainers and repository visibility with `openshift-psap`.
 
 These are proposed acceptance criteria, not completed checks. Transfer the repository with its history after validation and acceptance. Update ownership references, remotes and consumer links at that time.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE) (`Apache-2.0`).
