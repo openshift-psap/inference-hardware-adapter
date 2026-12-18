@@ -13,6 +13,10 @@ CLI and chart, then publishes Linux amd64 images to
 [Helm chart](deploy/README.md). See [publishing](docs/publishing.md)
 for tag rules and package visibility.
 
+For passive hardware discovery, `adapter discover --collect-image fork`
+selects the [digest-pinned RHAII fork image](docs/publishing.md#passive-collector).
+See [packaged collection](docs/discovery.md#packaged-collection) for required options.
+
 ## Try it locally
 
 From the repository root with [uv](https://docs.astral.sh/uv/):

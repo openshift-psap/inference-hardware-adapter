@@ -4,7 +4,7 @@
 
 ## Current handoff
 
-- **Distribution:** The public `thameem-abbas` repository [published its first adapter image](../publishing.md) from `036a875`. GHCR denied the initial index push. The single-platform amd64 retry passed, including digest verification, anonymous pull and non-root CLI smoke testing. No RHAII changes were published.
+- **Distribution:** The public `thameem-abbas` repository [published its first adapter image](../publishing.md) from `036a875`. The separately published [RHAII collector](../publishing.md#passive-collector) is pinned to fork commit `d25cead` via `--collect-image fork`. Anonymous pull, non-root CPU smoke and adapter decoding passed. The public collector has not yet been qualified on GPU nodes.
 
 - **Live on Janus:** [Packaged RHAII collection](r5-janus-live.md#packaged-collector) passed on both H200 guests under `restricted-v2`. Replaying the saved snapshots reproduced the candidate YAML. Testing the [launcher Role](../../deploy/collector/role.yaml) with a dedicated identity remains open.
 - **Offline:** [GPU–NIC locality replay](r5-janus-live.md#offline-locality-replay) found 32 same-NUMA pairs but only eight shared-root pairs per VM. Physical ACS remains unknown. The discovered binding still needs exclusive port confirmation and approval.
@@ -19,7 +19,7 @@
 - **Next:** Qualify the optional refresh Job and [publisher permissions](../permissions.md#shared-inventory). Janus control tasks may run on CPU-only workers during the benchmark without GPU or network-device allocations. Defer fresh GPU collection and serving tests.
 - **P1-11:** [Recipes belongs inside the ConfigIQ plugin](../first-stage.md#11-recipes-in-configiq) as a left-nav item. Use Yuchen’s v1.4 combined mockup for recipe details and sizing transitions. Keep the future administrator UI separate.
 - **P1-12:** [Helm chart](../../deploy/README.md) `0.1.0-alpha.1` packages adapter `0.1.0a1` installation resources. [Janus lifecycle test](janus-helm.md) passed: install, upgrade, restricted consumer authorization, rollback, uninstall and reinstall preserved the three synthetic ConfigMaps. Test namespace removed. The local adapter image passed non-root smoke checks. Refresh Job and second-operator rehearsal remain open; the L4 lab is excluded.
-- **P1-13:** [RHAII upstream preparation](rhaii-upstream-plan.md) is local only. Prepare the discussion draft and synthetic example first. **Explicit approval is required per PR before any push or submission.**
+- **P1-13:** The fork-only checkpoint and GHCR image were explicitly approved and published. [Upstream proposals](rhaii-upstream-plan.md) remain local. **Each further push or PR needs separate explicit approval.**
 
 ## Deferred items
 

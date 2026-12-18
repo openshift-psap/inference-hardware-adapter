@@ -3,8 +3,11 @@
 **18 December 2026 · Proposed for maintainer discussion.** Upstream
 [`opendatahub-io/rhaii-cluster-validation`](https://github.com/opendatahub-io/rhaii-cluster-validation/tree/76d83b75f5e7c13c0a74e2979011cba9df4c0a13)
 and the fork branch `feat/passive-hardware-inventory` share base `76d83b7`
-at review time. The implementation is local to the fork worktree. No
-upstream issue, submission or release is implied by this plan.
+at review time. The owner approved a single fork-only checkpoint:
+[collector implementation](https://github.com/thameem-abbas/rhaii-cluster-validation/commit/90ae0bd11666bac977cb0a325683fd4670dfd5e2)
+and [fork-only GHCR workflow](https://github.com/thameem-abbas/rhaii-cluster-validation/commit/d25ceadc667b32919e862f4674b54d4bfd62acfd).
+Exclude the fork publishing workflow from upstream proposals. No upstream
+PR has been opened.
 
 **Publication rule:** keep all four proposals local. Before each PR, present
 its scope, diff, test results and target branch for explicit owner approval.

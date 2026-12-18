@@ -7,10 +7,12 @@ from inference_hardware_adapter import collector
 from inference_hardware_adapter.inventory import InventoryError
 
 
-@pytest.mark.parametrize("fault", [None, "wrong_node", "bad_log", "replaced", "failed", "cleanup"])
+@pytest.mark.parametrize(
+    "fault", [None, "wrong_node", "bad_log", "replaced", "failed", "cleanup", "wrong_revision"]
+)
 def test_pinned_collection_and_cleanup(tmp_path, monkeypatch, fault):
     config = collector.Collection(
-        image="registry.example/test/image@sha256:" + "a" * 64,
+        image="fork",
         scope="guest",
         namespace="hardware",
         output=tmp_path / "private",
@@ -24,6 +26,8 @@ def test_pinned_collection_and_cleanup(tmp_path, monkeypatch, fault):
         calls.append(action)
         if action == "create":
             spec = body["spec"]
+            assert spec["containers"][0]["image"] == collector.FORK_IMAGE
+            assert "@sha256:" in collector.FORK_IMAGE
             assert spec["automountServiceAccountToken"] is False
             assert spec["securityContext"]["runAsNonRoot"]
             assert not spec.get("hostNetwork") and not spec.get("volumes")
@@ -39,7 +43,13 @@ def test_pinned_collection_and_cleanup(tmp_path, monkeypatch, fault):
         if path == "/api/v1/nodes/worker":
             return node
         if "/log?" in path:
-            return {"scope": "guest", "nodeUID": "bad" if fault == "bad_log" else "node-1"}
+            return {
+                "scope": "guest",
+                "nodeUID": "bad" if fault == "bad_log" else "node-1",
+                "collectorVersion": "other"
+                if fault == "wrong_revision"
+                else collector.FORK_REVISION,
+            }
         return {
             "metadata": {"uid": "new" if fault == "replaced" else "original"},
             "spec": {"nodeName": "other" if fault == "wrong_node" else "worker"},
@@ -50,7 +60,10 @@ def test_pinned_collection_and_cleanup(tmp_path, monkeypatch, fault):
     client = SimpleNamespace(get=get)
     dest = config.output / "node-0.json"
     if fault:
-        with pytest.raises(InventoryError):
+        with pytest.raises(
+            InventoryError,
+            match="collector_revision_mismatch" if fault == "wrong_revision" else None,
+        ):
             collector.collect(client, config, [node])
         assert not dest.exists()
     else:

@@ -29,7 +29,7 @@ flowchart TB
     end
     subgraph Site["Target cluster"]
         K["🟢 Kubernetes API<br/>Nodes, resources, policies, NADs"]
-        R["🟢 RHAII passive inventory<br/>GPU, NUMA, PCI, RDMA, drivers"]
+        R["🟢 Pinned RHAII fork collector<br/>GPU, NUMA, PCI, RDMA, drivers"]
         E["🟢 Scoped GPU-buffer results<br/>Separate from passive discovery"]
     end
     K --> D["🟢 Adapter discovery"]
@@ -247,7 +247,7 @@ independently of the [original design phases](distributed-inference-inventory.md
 |---|---|---|
 | Phase 0 inference | 🟢 Janus passed | Retain the [reference manifest and diff](../fixtures/kimi-k3/rhoai-3.6/README.md). |
 | Core adapter | 🟢 Python, CLI, local API, compatibility and rendering | Extend [fixture coverage](../fixtures/glm-5.3-flash/rhoai-3.6/README.md) as new hardware is qualified. |
-| RHAII collector | 🟢 Packaged and tested on VMs | Test the [launcher Role](../deploy/collector/role.yaml) with a dedicated identity. Bare-metal comparison awaits owner access. |
+| RHAII collector | 🟢 [Fork build d25cead](publishing.md#passive-collector) pinned and CPU-tested; earlier preview tested on VMs | Test the public digest with the [launcher Role](../deploy/collector/role.yaml) after the benchmark. Bare-metal comparison awaits owner access. |
 | GPUDirect and active tests | 🟢 [Scoped transfer import](discovery.md#gpu-buffer-validation) verified on Janus | Keep partial evidence scoped; define required paths for future hardware classes. |
 | Fabric and allocation | 🟡 Whole-node shared RoCE validated; composite recipe input supported | Qualify per-port SR-IOV and `composite.dra.io/gpu-nic-pair` target bindings. Other DRA configurations, Topograph and placement optimization are deferred. |
 | Hardware classes and approvals | 🟢 [Local hardware approval](classes.md#local-hardware-approval), separate from recipe-binding approval | Keep local decisions separate from shared publication. |

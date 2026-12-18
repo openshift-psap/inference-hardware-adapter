@@ -320,7 +320,7 @@ def discover_cli(argv):
     parser.add_argument("--project", required=True)
     parser.add_argument(
         "--collect-image",
-        help="Opt in to temporary collector pods; use a trusted image@sha256:digest",
+        help="Opt in to temporary collector pods; use 'fork' for the pinned RHAII build or a trusted image@sha256:digest",
     )
     parser.add_argument("--collect-namespace")
     parser.add_argument("--collect-scope", choices=["guest", "physical-host"])

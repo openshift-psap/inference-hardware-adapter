@@ -22,10 +22,14 @@ The example uses the [previously tested network layout](research/r1-multus.md). 
 
 ## Packaged collection
 
-Build `make container-inventory` in the RHAII fork, or follow its
-`deploy/inventory/README.md` for an internal OpenShift build. Set `IMAGE`
-to a trusted registry reference ending in `@sha256:<64 hex digits>` and
-`COLLECT_NS` to the private collection namespace with image pull access.
+Use `--collect-image fork` for the [pinned fork build](publishing.md#passive-collector).
+The adapter resolves the alias locally to an immutable GHCR digest, checks
+the reported collector revision and stores the actual digest in the snapshot.
+It never follows a moving branch or tag. For disconnected installations,
+pass a trusted mirror reference ending in `@sha256:<64 hex digits>` instead.
+The same revision check applies when mirroring the pinned digest. See the
+[fork build instructions](https://github.com/thameem-abbas/rhaii-cluster-validation/blob/d25ceadc667b32919e862f4674b54d4bfd62acfd/deploy/inventory/README.md)
+for a custom build. Set `COLLECT_NS` to a private collection namespace.
 This Janus example assumes the reviewed legacy layout and prior reachability
 declaration. The output directory must be new.
 
@@ -36,7 +40,7 @@ uv run adapter discover "$PLAYBOOKS/.build/site/catalog.json" \
   --kubeconfig "$KUBECONFIG" --recipe kimi-k3-vllm-h200-pp2-tp8 \
   --project kimi-k3 --node-type h200-8-roce-rhaii \
   --replay-ports 8 --shared-units 1 --all-to-all --advertised-speed-mbps 400000 \
-  --collect-image "$IMAGE" --collect-namespace "$COLLECT_NS" \
+  --collect-image fork --collect-namespace "$COLLECT_NS" \
   --collect-scope guest --collect-output build/private-run-01 \
   > build/candidates/packaged.yaml
 ```

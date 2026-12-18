@@ -9,8 +9,17 @@ import time
 from typing import Literal
 from uuid import uuid4
 
+from pydantic import field_validator
+
 from .documents import Label, Record, Slug
 from .inventory import InventoryError, Kubernetes
+
+# Temporary dependency until the upstream validator ships passive inventory.
+FORK_REVISION = "d25ceadc667b32919e862f4674b54d4bfd62acfd"
+FORK_IMAGE = (
+    "ghcr.io/thameem-abbas/rhaii-inventory@sha256:"
+    "d9188e6107aa191180d098d40298a6be644a4e3cefa49c9aecfa0df02f364610"
+)
 
 
 class Collection(Record):
@@ -21,6 +30,11 @@ class Collection(Record):
     runtime: Slug = "nvidia"
     account: Slug = "default"
     gpu_taint: Label | None = None
+
+    @field_validator("image")
+    @classmethod
+    def resolve_image(cls, image):
+        return FORK_IMAGE if image == "fork" else image
 
     def pod(self, node):
         if not re.fullmatch(r"[a-z0-9][a-z0-9.:/_-]+@sha256:[0-9a-f]{64}", self.image):
@@ -159,6 +173,11 @@ def collect_one(client, config, node):
         row = client.get(path + "/log?container=inventory")
         if row.get("nodeUID") != node["uid"] or row.get("scope") != config.scope:
             raise InventoryError("collector_identity_mismatch")
+        if (
+            config.image.split("@")[-1] == FORK_IMAGE.split("@")[-1]
+            and row.get("collectorVersion") != FORK_REVISION
+        ):
+            raise InventoryError("collector_revision_mismatch")
         row["collectorImage"] = config.image
         return row
     finally:

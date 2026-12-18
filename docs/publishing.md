@@ -15,6 +15,25 @@ refresh:
 The pin alone leaves refresh disabled. Follow the [Helm guide](../deploy/README.md)
 to enable the suspended template and scope project access.
 
+## Passive collector
+
+Until upstream ships the inventory command, the adapter uses the
+[RHAII fork checkpoint](https://github.com/thameem-abbas/rhaii-cluster-validation/tree/d25ceadc667b32919e862f4674b54d4bfd62acfd)
+when an operator selects `--collect-image fork`. The collector is a separate
+Linux amd64 image, **not** the Helm refresh image:
+
+```text
+ghcr.io/thameem-abbas/rhaii-inventory@sha256:d9188e6107aa191180d098d40298a6be644a4e3cefa49c9aecfa0df02f364610
+```
+
+[Fork run 50320732761](https://github.com/thameem-abbas/rhaii-cluster-validation/actions/runs/50320732761)
+published the image. Anonymous pull, revision labels, non-root execution
+and snapshot decoding were verified on a CPU host. The earlier Janus
+results used a private preview build. For a future version, verify a
+new image and change the digest and source revision together in
+[`collector.py`](../src/inference_hardware_adapter/collector.py).
+Refresh the snapshot set and review affected bindings after changing pins.
+
 ## Workflow
 
 The [GitHub Actions workflow](../.github/workflows/adapter-image.yml) builds
