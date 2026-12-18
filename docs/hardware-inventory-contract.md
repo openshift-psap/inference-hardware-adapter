@@ -163,6 +163,20 @@ rejects disaggregated layouts; these are requirements for future support.
 
 ### Shared RDMA versus SR-IOV
 
+**Whole-node placement policy · 18 December 2026.** For shared RoCE with
+host-device attachments, each serving pod must request all dedicated GPUs
+on its node through the same standard GPU resource. The scheduler then
+cannot place another replica drawing from that GPU pool on the same node.
+This is a structural placement guarantee, independent of current GPU use.
+It neither reserves NICs nor excludes consumers using independent allocators.
+
+Administrators and users coordinate other NIC users. Missing or false
+`exclusivePorts` means no separate NIC guarantee is asserted and produces
+`external_nic_coordination` as an advisory. Do not increase RDMA requests
+to consume every share. Keep all-to-all reachability, per-port NAD checks,
+resource capacity, dedicated whole-node shape and approval mandatory.
+Never extend this assumption to partial nodes or shared GPUs.
+
 The administrator-approved binding specifies **units per pod per resource key**, independently for each role. For SR-IOV, propose one VF per participating physical port as the starting policy, subject to administrator approval. Separate what a node advertises, what each pod consumes and which physical ports it must reach. A resource name such as `nvidia.com/roce` does not identify the allocation model. The Janus value `1` is not a default. See the [Kimi-K3 allocation matrix](research/r1-adaptation-matrix.md#network-allocation-per-serving-container).
 
 | Site configuration | Node inventory | Pod requirement | Effective request per pod |

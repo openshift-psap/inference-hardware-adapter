@@ -120,7 +120,7 @@ identify host netdevice names; those are not required for this binding.
 
 `site.accelerator` is the proposed recipe identity, not proof of a specific SKU or interconnect. Confirm form factor independently. Without snapshots, declare `--domain-sizes 8` only after confirming one full eight-GPU NVLink domain per node. A split `--domain-sizes 4 4` blocks unqualified TP8.
 
-For shared RoCE, `--shared-units`, `--port-speed-mbps`, `--all-to-all` and `--exclusive-ports` are site inputs, not automatic observations. Confirm exclusive access to moved host devices independently of shared slot counts. Omit unsupported assertions and inspect the reported gaps. Regenerate with verified facts, then follow the [local approval workflow](inventory.md#2-review-the-revision). Use `--node-type` for a separate approval scope if testing alongside a saved binding for the same project and recipe.
+For shared RoCE, `--shared-units`, `--port-speed-mbps`, `--all-to-all` and `--exclusive-ports` are site inputs, not automatic observations. The [whole-node policy](hardware-inventory-contract.md#shared-rdma-versus-sr-iov) makes `--exclusive-ports` optional. Without it, review reminds administrators and users to coordinate unrelated NIC consumers. Regenerate with verified facts, then follow the [local approval workflow](inventory.md#2-review-the-revision). Use `--node-type` for a separate approval scope if testing alongside a saved binding for the same project and recipe.
 
 Generated profiles always require live inventory and a matching approved revision for manifest review. Even if passed to the offline command, an unapproved candidate never produces YAML for deployment. For the local Playbooks launcher:
 

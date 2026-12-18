@@ -218,7 +218,7 @@ def _artifact(entry, candidate, body, findings):
             "indeterminate",
             "network",
             "missing_binding",
-            "Verify the fabric, ownership, resource allocation and project NADs in a site binding.",
+            "Verify the fabric, resource allocation and project NADs in a site binding.",
         )
     roles = (
         [("template", "leader"), ("worker", "worker")]

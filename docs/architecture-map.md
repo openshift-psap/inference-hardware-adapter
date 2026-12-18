@@ -5,9 +5,10 @@ nodes and allocation offers before recipe selection. Janus yielded one
 two-node H200 candidate. [Catalog matching](classes.md#catalog-wide-matching)
 is available in Python, the CLI and the local API.
 **First-release storage: [versioned ConfigMaps](shared-inventory.md).**
-The [Helm installation lifecycle and consumer RBAC checks](research/janus-helm.md)
-passed on a Janus CPU worker. Next: qualify the optional refresh Job and
-publisher permissions. See the [first-stage plan](first-stage.md).
+The [clean Janus installation](research/janus-helm.md#clean-administrator-install)
+and CPU-only refresh passed. The updated whole-node policy passed read-only
+review. Next: align the installed refresh image and CLI before publication.
+See the [first-stage plan](first-stage.md).
 Bare-metal testing is deferred until the owner confirms test access. See the
 [current working notes](research/README.md#current-handoff) for evidence and limitations.
 
@@ -41,7 +42,7 @@ flowchart TB
     Classes -->|CLI or Python| ClassReview
     ClassReview -->|Decision status| ClassAPI
     ClassReview --> MatchCatalog["🟢 Catalog-wide hardware screening"]
-    Classes --> Shared["🟡 Shared ConfigMap publication<br/>Offline tests only"]
+    Classes --> Shared["🟡 Shared inventory live<br/>Publication pending review"]
     Shared --> MatchCatalog
     Shared -.-> CI
     PB --> MatchCatalog
@@ -125,11 +126,11 @@ produced byte-identical candidate YAML. See [packaged collection](discovery.md#p
 | 🟡 Link speed | 400 Gb/s advertised, 200 Gb/s guest-reported, [386.11 Gb/s measured on one path](research/r5-janus-live.md#follow-up-single-port-bandwidth-measured) | [Why the VF reports 200](research/janus-vf-speed-discrepancy.md) remains unresolved. No extrapolation to other ports. |
 | 🟢 [GPU–NIC locality](inventory.md#offline-gpu-to-port-locality) | [64 pairs per VM](research/r5-janus-live.md#offline-locality-replay): 32 same NUMA, eight shared roots and bridges | Physical comparison deferred. Guest paths do not guarantee placement. |
 | 🟡 GPUDirect | [Four GPU-buffer passes](research/r5-janus-live.md#gpu-buffer-validation): peer memory and DMA-BUF in both directions | Tested paths passed; both pool-wide assessments remain **unknown**. Physical ACS is hidden. |
-| 🟡 Fabric and ownership | [128 directed paths passed](research/r1-multus.md) in a separate test | Administrators still confirm all-to-all reachability, allocation semantics and exclusive port use. |
+| 🟡 Fabric and ownership | [128 directed paths passed](research/r1-multus.md) in a separate test | Confirm all-to-all reachability and explicit RDMA units. Site operators coordinate unrelated NIC users. |
 
-The current Janus discovery candidate is **not approved**. Missing exclusive
-port confirmation blocks it. Missing recipe speed remains a warning under the
-explicit legacy replay policy.
+The current Janus discovery candidate is **not approved**. The new reviewer
+reports no blockers and one NIC coordination advisory on the staged mapping.
+The installed `316f939` refresh image still uses the previous policy.
 
 ### Shared inventory and admin edits
 
@@ -138,7 +139,7 @@ flowchart TD
     Helm["🟢 Helm install: create missing documents only"] --> Private
     Helm --> Draft["iha-staged"]
     Draft --> Review
-    Helm -.-> Job["Optional suspended refresh template"]
+    Helm --> Job["🟢 Suspended template: manual refresh passed"]
     Job -->|Manual Job| Fresh
     Admin["Administrator edits"] --> Draft
     Review["shared review: compare draft and applied settings"]
@@ -170,6 +171,9 @@ flowchart TB
     Checks["Evaluate all applicable checks"] --> GPU["Model, variant, dedicated GPUs,<br/>interconnect and domain layout"]
     Checks --> Capacity["Node count, CPU, memory and GPU allocation"]
     Checks --> Network["Distributed only: transport, port count,<br/>rates, resources, NADs and fabric"]
+    Network --> Whole["Shared host-device: all dedicated GPUs per pod"]
+    Whole --> Advisory["Other NIC consumers: site coordination advisory"]
+    Advisory --> Decision
     Network --> Direct["Check GPUDirect if required"]
     Network -.-> Partial["🔵 Partial-node prefill or decode"]
     Partial -.-> VF["🔵 SR-IOV: one VF per participating port per pod"]
@@ -232,12 +236,13 @@ flowchart TD
     Evidence --> Classes["🟢 Recipe-independent class discovery"]
     Classes --> Review["🟢 Local class approval and revocation"]
     Review --> Match["🟢 Catalog-wide hardware screening"]
-    Match --> Shared["🟡 Staged ConfigMaps: offline verified"]
-    Shared --> Access["🔵 Next: restricted access qualification"]
+    Match --> Shared["🟡 Janus draft reviewed, not applied"]
+    Shared --> Access["🟢 Editor, reviewer, consumer and refresh RBAC checks"]
     Shared --> Consumers["🔵 ConfigIQ plugin: Recipes and sizing"]
     Shared --> Chart["🟢 Helm lifecycle and consumer RBAC on Janus"]
     Registry["🟢 GHCR image: anonymous pull verified"] --> Chart
-    Chart --> Install["🔵 Refresh Job and second-operator rehearsal"]
+    Chart --> Install["🟢 Clean installation and CPU-only refresh"]
+    Install --> Repeat["🔵 Second-operator rehearsal"]
 ```
 
 This is the recommended work order. The table tracks work across repositories,
@@ -251,13 +256,13 @@ independently of the [original design phases](distributed-inference-inventory.md
 | GPUDirect and active tests | 🟢 [Scoped transfer import](discovery.md#gpu-buffer-validation) verified on Janus | Keep partial evidence scoped; define required paths for future hardware classes. |
 | Fabric and allocation | 🟡 Whole-node shared RoCE validated; composite recipe input supported | Qualify per-port SR-IOV and `composite.dra.io/gpu-nic-pair` target bindings. Other DRA configurations, Topograph and placement optimization are deferred. |
 | Hardware classes and approvals | 🟢 [Local hardware approval](classes.md#local-hardware-approval), separate from recipe-binding approval | Keep local decisions separate from shared publication. |
-| Shared inventory | 🟡 [ConfigMap workflow](shared-inventory.md) passed offline preservation, drift and conflict tests | Verify named Roles and restart behavior on Janus after the benchmark. |
+| Shared inventory | 🟡 [Janus review](research/janus-helm.md#whole-node-policy-review) passed with one advisory | Align CLI and refresh policy, then review the form factor and binding before publishing. |
 | Catalog matching | 🟢 [Janus screening](research/r5-janus-live.md#catalog-screening): 19 entries, three 3.6 suggestions plus one older 3.5 suggestion with a warning | [Cross-version RHOAI manifest adaptation is deferred](research/README.md#deferred-items) pending qualification of each version pair, starting with 3.5 → 3.6. |
 | Administrator UI | 🟡 [Read-only class API](classes.md#class-review-api) displays current decisions and blockers | Future UI decisions should call the same Python services as the CLI. |
 | Playbooks | 🟡 Local preview consumes adapter output | Complete [reference network metadata](https://github.com/openshift-psap/inference-playbooks/issues/298) and supply recipe content to ConfigIQ. |
 | ConfigIQ | 🟡 [Draft PR](https://github.com/redhat-performance/configiq/pull/396); plugin placement agreed | Add [Recipes](first-stage.md#11-recipes-in-configiq) to the left navigation and connect sizing to approved inventory. |
-| Installation | 🟢 [Janus Helm lifecycle](research/janus-helm.md) passed with synthetic state, including rollback and reinstall | Verify the optional refresh Job and repeat the [runbook](first-stage.md#12-janus-installation-rehearsal) with a second operator. |
-| Distribution | 🟢 [Public repository and verified GHCR image](publishing.md) | Use the verified digest for the optional Janus refresh Job. |
+| Installation | 🟢 [Janus Helm install](research/janus-helm.md#clean-administrator-install) and manual refresh passed | Repeat the [runbook](first-stage.md#12-janus-installation-rehearsal) with a second operator. |
+| Distribution | 🟢 [Public repository and verified GHCR image](publishing.md) | Janus refresh used the pinned image from `316f939`. |
 | Dashboard | 🔵 Planned | Demonstrate caller-authorized submission and lifecycle handoff. |
 | Upstream adoption | 🔵 [RHAII contribution plan](research/rhaii-upstream-plan.md) | Prepare locally; explicit approval per PR before pushing. Track [adapter transfer review](transfer-review.md) separately. |
 

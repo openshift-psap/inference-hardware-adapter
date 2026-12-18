@@ -155,6 +155,27 @@ def test_distinct_sriov_pools_not_aggregate_count():
     blocked(adapt(SOURCE, p), "unsupported", "unsupported_binding")
 
 
+@pytest.mark.parametrize("attested", [None, False])
+def test_whole_node_gpu_placement_does_not_require_a_port_reservation(attested):
+    p = profile()
+    net = p["site"]["network"]
+    if attested is None:
+        del net["exclusivePorts"]
+    else:
+        net["exclusivePorts"] = attested
+    result = adapt(SOURCE, p)
+    assert result["manifest"] == load_yaml((KIMI / "janus-shared-rdma.yaml").read_bytes())
+    assert result["compatibility"]["decision"] == "compatible_with_warnings"
+    assert any(
+        r["code"] == "external_nic_coordination" and r["severity"] == "warning"
+        for r in result["compatibility"]["reasons"]
+    )
+    p["site"].update(gpusPerNode=16, domainSizes=[16])
+    blocked(adapt(SOURCE, p), "incompatible", "gpus_per_node")
+    p["site"].update(gpusPerNode=8, domainSizes=[8], dedicated=False)
+    blocked(adapt(SOURCE, p), "incompatible", "sharing_mode")
+
+
 def test_priority_and_all_reasons():
     p = profile()
     p["site"].update(

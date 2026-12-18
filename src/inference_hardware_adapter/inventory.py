@@ -290,7 +290,7 @@ class Observation:
             else [],
             "reviewRequired": ["accelerator variant", "interconnect and domain layout"]
             + (
-                ["port mapping and speed", "all-to-all reachability", "resource ownership"]
+                ["port mapping and speed", "all-to-all reachability", "allocation units"]
                 if binding.site.network
                 else []
             ),

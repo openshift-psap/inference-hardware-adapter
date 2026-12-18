@@ -12,7 +12,11 @@ import rfc8785
 from .documents import VERSION, StaticBinding, load_yaml
 
 MULTUS = "k8s.v1.cni.cncf.io/networks"
-POLICY = "static-whole-node-v1"
+POLICY = "static-whole-node-v2"
+SHARED_NIC_ADVISORY = (
+    "A whole-node GPU request excludes other replicas using the same dedicated GPU pool. "
+    "It does not reserve NICs. Administrators and users must coordinate other NIC consumers."
+)
 ORDER = ("unsupported", "incompatible", "indeterminate", "compatible_with_warnings", "compatible")
 
 
@@ -235,12 +239,22 @@ def match_network(binding, findings):
     match_rates(req, net, findings)
     resources = {}
     if net.mode == "shared":
-        findings.require(
-            net.exclusivePorts,
-            "network.exclusivePorts",
-            "port_exclusivity",
-            "Host-device requires exclusive access to all moved ports.",
-        )
+        # roles() enforces TP == physical GPU count; live inventory also checks
+        # the device-plugin supply. RDMA share counts do not reserve NICs.
+        if binding.site.dedicated is not True or binding.site.gpuResource != "nvidia.com/gpu":
+            findings.add(
+                "indeterminate" if binding.site.dedicated is None else "incompatible",
+                "network.exclusivePorts",
+                "port_exclusivity",
+                "Shared host-device placement requires a dedicated whole-node GPU allocation.",
+            )
+        elif not net.exclusivePorts:
+            findings.add(
+                "compatible_with_warnings",
+                "network.exclusivePorts",
+                "external_nic_coordination",
+                SHARED_NIC_ADVISORY,
+            )
         if net.resource and net.unitsPerPod:
             resources[net.resource] = str(net.unitsPerPod)
             findings.require(

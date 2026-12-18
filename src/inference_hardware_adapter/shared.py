@@ -12,7 +12,7 @@ import yaml
 from .classes import _discover_classes
 from .catalog import _screen
 from .class_review import class_blockers
-from .core import Findings, digest
+from .core import SHARED_NIC_ADVISORY, Findings, digest
 from .documents import VERSION, Label, Network, Record, Resource, Slug, load_yaml, qualified_name
 from .inventory import InventoryError, inspect_network_nads, pci_address
 
@@ -29,7 +29,7 @@ class SharedNetwork(Record):
     unitsPerPod: int = Field(gt=0)
     nads: list[Slug] = Field(min_length=1)
     allToAll: bool
-    exclusivePorts: bool
+    exclusivePorts: bool | None = None
 
 
 class Binding(Record):
@@ -169,11 +169,16 @@ class ConfigMaps:
 
 
 def _network_evidence(reader, network, candidate, snapshots, issues):
-    pools = candidate["allocations"].get("shared", {}).get("unitsByResource", {})
+    shared = candidate["allocations"].get("shared", {})
+    pools = shared.get("unitsByResource", {})
+    if shared.get("wholeNodeOnly") is not True:
+        issues.add("whole_node_gpu_required")
     if pools.get(network.resource, 0) < network.unitsPerPod:
         issues.add("insufficient_shared_units")
-    if not network.allToAll or not network.exclusivePorts or candidate["nodes"] < 2:
-        issues.add("unconfirmed_fabric_or_ownership")
+    if not network.allToAll:
+        issues.add("unconfirmed_fabric")
+    if candidate["nodes"] < 2:
+        issues.add("insufficient_nodes")
     if len(set(network.nads)) != len(network.nads):
         issues.add("duplicate_attachment")
     ports = [
@@ -222,6 +227,10 @@ def _evaluate(reader, bindings, inventory):
             [name, b.model_dump(), candidate and candidate["revision"], pins, sorted(issues)]
         )
         rows[name] = dict(revision=revision, blockers=sorted(issues))
+        if b.sharedRoce and not b.sharedRoce.exclusivePorts and not issues:
+            rows[name]["warnings"] = [
+                dict(code="external_nic_coordination", message=SHARED_NIC_ADVISORY)
+            ]
     return report, classes, rows
 
 

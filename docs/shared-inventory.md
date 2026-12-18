@@ -61,7 +61,6 @@ data:
             - rail-a
             - rail-b
           allToAll: true
-          exclusivePorts: true
 ```
 
 `bindings` is the **complete desired set**, not a patch. A name or class
@@ -69,6 +68,13 @@ may occur only once. Removing a row stages withdrawal; an empty list
 withdraws everything only after review and apply. NAD order determines
 interface order. The initial mapping assumes a uniform per-pod allocation.
 Per-role overrides, SR-IOV and composite publication are follow-up work.
+
+For [whole-node shared RoCE](hardware-inventory-contract.md#shared-rdma-versus-sr-iov),
+`exclusivePorts` is optional. Omission or `false` produces a review warning,
+not a publication blocker. Each pod consumes the full dedicated GPU pool;
+other NIC consumers are the site’s responsibility. `true` records additional
+site assurance. Never set it just to silence a warning. Use matching CLI and
+refresh image versions: the original `316f939` build still requires `true`.
 
 ```sh
 shared review

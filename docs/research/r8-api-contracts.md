@@ -246,7 +246,7 @@ slots: [p0, p1, p2, p3, p4, p5, p6, p7]
 extended: {key: nvidia.com/roce, writer: manifest}
 ```
 
-For both `leader` and `worker`, require `exclusivePorts: true`, `wholeNode: true`,
+For both `leader` and `worker`, require `wholeNode: true`,
 `selectionWriter: service` and eight entries like
 `{allocation: verbs, slot: p0, nad: {name: dhcp-host-device-port-1, revision: $nad1}, interface: rail0, gidIndex: 3}`
 through `p7` / `-8` / `rail7`. One share is a site decision, not a default.
@@ -479,8 +479,9 @@ measurement imports can contribute evidence independently of this future kind.
    is unsupported. One shared service annotation requires identical ordered
    lists; never union unequal roles. Verify prepare-time writers separately.
 8. **Check units, not key spelling.** Shared substitution requires a whole
-   dedicated node, full NIC exposure, independent exclusive access to moved
-   ports and no mandatory fixed pairing. VF selections sum by container/key;
+   dedicated GPU pool, full NIC exposure and no mandatory fixed pairing.
+   [Other NIC consumers](../hardware-inventory-contract.md#shared-rdma-versus-sr-iov)
+   are a site responsibility. VF selections sum by container/key;
    require distinct VFs and proven port distribution. Eight arbitrary VFs
    from 64 do not guarantee eight ports. One per port is a proposed starting
    choice, not a default. See [R6 provider checks](r6-resource-providers.md).

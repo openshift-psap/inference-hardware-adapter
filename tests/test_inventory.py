@@ -1113,7 +1113,8 @@ def test_shared_stage_is_not_overwritten_or_published_by_refresh(shared_cluster)
     assert other.apply(other.review()["revision"]) == {"published": []}
 
 
-def test_shared_network_pins_and_invalid_draft(shared_cluster):
+@pytest.mark.parametrize("attested", [None, False, True])
+def test_shared_network_pins_and_invalid_draft(shared_cluster, attested):
     service, rows, objects, edit, _ = shared_cluster
     (c,) = service.refresh(rows)["classes"]
     net = dict(
@@ -1122,18 +1123,27 @@ def test_shared_network_pins_and_invalid_draft(shared_cluster):
         fabricGroup="fabric-a",
         unitsPerPod=1,
         nads=[n["metadata"]["name"] for n in service.reader.nads],
-        allToAll=True,
-        exclusivePorts=False,
+        allToAll=False,
     )
+    if attested is not None:
+        net["exclusivePorts"] = attested
     binding = dict(name="pool-a", classId=c["classId"], formFactor="SXM", sharedRoce=net)
     edit([binding])
     denied = service.review()
-    assert "unconfirmed_fabric_or_ownership" in denied["changes"][0]["blockers"]
+    assert "unconfirmed_fabric" in denied["changes"][0]["blockers"]
     with pytest.raises(InventoryError, match="binding_has_blockers"):
         service.apply(denied["revision"])
-    net["exclusivePorts"] = True
+    net["allToAll"] = True
     edit([binding])
-    service.apply(service.review()["revision"])
+    review = service.review()
+    (change,) = review["changes"]
+    assert not change["blockers"]
+    assert [w["code"] for w in change.get("warnings", [])] == (
+        [] if attested else ["external_nic_coordination"]
+    )
+    assert change["proposed"]["sharedRoce"]["unitsPerPod"] == 1
+    assert service.apply(review["revision"]) == {"published": ["pool-a"]}
+    assert service.review()["changes"][0]["action"] == "unchanged"
     objects["iha-staged"]["data"]["bindings.yaml"] = "invalid: ["
     with pytest.raises(ValueError):
         service.review()

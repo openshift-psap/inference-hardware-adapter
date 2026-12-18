@@ -31,7 +31,41 @@ host networking, collector runs or active tests.
 | Uninstall, reinstall, uninstall | Existing documents were skipped by the second bootstrap. All three UIDs and data values unchanged at each step. |
 | Cleanup | Confirmed both bootstrap Jobs completed on the intended worker. Removed only the disposable namespace after checking identity and contents, then confirmed absence. |
 
-**Remaining qualification:** run the optional suspended refresh template
-with a published digest-pinned adapter image, verify publisher and launcher
-permissions separately, and repeat the runbook with a second operator.
-Keep fresh hardware collection and serving workloads out of the benchmark window.
+## Clean administrator install
+
+On 18 December 2026, installed release `iha` revision 1 in the new
+`inference-hardware` namespace from clean public commit `316f939`, chart
+`0.1.0-alpha.1`. This installation remains deployed. Bootstrap and the
+manually launched refresh ran on CPU-only workers. The CronJob remains
+suspended. The refresh used the public adapter image at
+`sha256:c8d9d733bd5d22b38d5c33076d07b264206e44e81692879f5b113c968b2fe5c4`
+under `restricted-v2`, with no GPU or RDMA requests or secondary attachments.
+
+The installer provisioned separate editor, reviewer and consumer service
+accounts. In addition to the chart's subject bindings, the reviewer needed
+the refresh reader ClusterRole and the project NAD reader Role. All 28
+allow/deny checks passed using service account impersonation. The reviewer
+imported two earlier snapshots after verifying both Node UIDs. The editor
+staged the proposed eight-port mapping. The refresh Job rechecked live API
+facts and preserved the staged document byte-for-byte. No new hardware
+collection or active validation was performed.
+
+**Original install (`316f939`):** the consumer read an empty catalog.
+The proposed all-to-all declaration references earlier evidence. The
+operator has not confirmed exclusive access to the eight host-device
+interfaces; `exclusivePorts: false` therefore prevents publication.
+`unconfirmed_fabric_or_ownership` is a declaration check, not a live
+contention measurement. No approval or workload was submitted. A second
+human operator rehearsal and restricted collector launcher test remain open.
+
+## Whole-node policy review
+
+On 18 December the reviewer identity ran `shared review` against the same
+staged `h200-8-roce` proposal with two CLI versions. `316f939` reported
+`unconfirmed_fabric_or_ownership`. The working tree returned no blockers and
+one `external_nic_coordination` warning. Both saw one shared RDMA unit per
+pod. The [updated policy](../hardware-inventory-contract.md#shared-rdma-versus-sr-iov)
+relies on full dedicated GPU allocation to exclude competing GPU replicas.
+This was a read-only comparison, not a publication, new hardware capture
+or proof of NIC availability. Upgrade the pinned refresh image alongside
+the CLI before applying a proposal under the new policy.

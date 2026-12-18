@@ -8,8 +8,8 @@ GPU allocation or RHAII installation is required by this chart.
 
 | Version | Meaning |
 |---|---|
-| Chart `0.1.0-alpha.1` | Helm SemVer. Bump for any change to templates, packaged manifests, defaults or the values contract. Never replace an existing release artifact. |
-| App `0.1.0a1` | Python project version from `pyproject.toml`. This is metadata, not the image pull reference. |
+| Chart `0.1.0-alpha.2` | Helm SemVer. Bump for any change to templates, packaged manifests, defaults or the values contract. Never replace an existing release artifact. |
+| App `0.1.0a2` | Python project version from `pyproject.toml`. This is metadata, not the image pull reference. |
 | Image digest | Pin each executable independently. Rebuilds and mirror changes are explicit values, not mutable tags. |
 | `hardware.inference.openshift.io/v1alpha1` | Stored document schema. A chart upgrade does not migrate documents. Check reader compatibility before upgrading or rolling back. |
 
@@ -19,7 +19,7 @@ Package from the repository root. Keep your site values and private files
 ```sh
 helm lint --strict deploy
 helm package deploy --destination dist
-CHART=dist/inference-hardware-adapter-0.1.0-alpha.1.tgz
+CHART=dist/inference-hardware-adapter-0.1.0-alpha.2.tgz
 helm show chart "$CHART"
 ```
 

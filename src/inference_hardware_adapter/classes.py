@@ -98,7 +98,7 @@ def _offers(node, facts, snapshot, providers, issues):
         shared = {key: int(alloc[key]) for key in sorted(pools) if int(alloc.get(key, 0)) > 0}
         if shared:
             offers["shared"] = {"unitsByResource": shared, "wholeNodeOnly": True}
-            issues.add("confirm_shared_units_and_ownership")
+            issues.add("confirm_shared_units")
         sriov = sriov_offer(states, name, alloc, issues)
         if sriov:
             if set(sriov["vfUnitsByResource"]) & set(pools):

@@ -401,7 +401,7 @@ def discover_cli(argv):
         dest="exclusivePorts",
         action="store_true",
         default=None,
-        help="Declare exclusive host-device use",
+        help="Optionally attest separate control of other NIC users; not required for whole-node GPU placement",
     )
     args = vars(parser.parse_args(argv))
     reader = Kubernetes(args.pop("kubeconfig"), args.pop("client"))
