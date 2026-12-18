@@ -5,9 +5,9 @@ nodes and allocation offers before recipe selection. Janus yielded one
 two-node H200 candidate. [Catalog matching](classes.md#catalog-wide-matching)
 is available in Python, the CLI and the local API.
 **First-release storage: [versioned ConfigMaps](shared-inventory.md).**
-The [Janus alpha 2 upgrade](research/janus-helm.md#alpha-2-publication)
-published `h200-8-roce` after fresh passive collection and administrator
-approval. Next: resolve approved shared mappings during recipe review.
+The [Janus alpha 3 upgrade](research/janus-helm.md#alpha-3-infrastructure-metadata)
+published provider-qualified metadata for `h200-8-roce` without changing
+placement. Next: resolve approved shared mappings during recipe review.
 See the [first-stage plan](first-stage.md).
 Bare-metal testing is deferred until the owner confirms test access. See the
 [current working notes](research/README.md#current-handoff) for evidence and limitations.
@@ -37,6 +37,7 @@ flowchart TB
     K --> Classes["🟢 Recipe-independent class candidates"]
     K --> Infra["🟢 Infrastructure provider + instance type"]
     Infra -->|Optional metadata only| Classes
+    Infra -->|Reviewed provider| Shared
     R -->|Saved snapshots| Classes
     Classes --> ClassAPI["🟢 Python, CLI and GET /v1/classes"]
     ClassAPI -.-> AdminUI["🔵 Administrator UI"]
@@ -258,14 +259,14 @@ independently of the [original design phases](distributed-inference-inventory.md
 | GPUDirect and active tests | 🟢 [Scoped transfer import](discovery.md#gpu-buffer-validation) verified on Janus | Keep partial evidence scoped; define required paths for future hardware classes. |
 | Fabric and allocation | 🟡 Whole-node shared RoCE validated; composite recipe input supported | Qualify per-port SR-IOV and `composite.dra.io/gpu-nic-pair` target bindings. Other DRA configurations, Topograph and placement optimization are deferred. |
 | Hardware classes and approvals | 🟢 [Local hardware approval](classes.md#local-hardware-approval), separate from recipe-binding approval | Keep local decisions separate from shared publication. |
-| Infrastructure context | 🟡 [Provider-qualified SKU](shared-inventory.md#optional-infrastructure-metadata) detected on Janus by operator and reviewer | Opt-in publication tested offline. Upgrade strict readers and refresh image before enabling. |
+| Infrastructure context | 🟢 [Provider-qualified SKU](research/janus-helm.md#alpha-3-infrastructure-metadata) published on Janus and verified after refresh | Keep provider-specific reference mappings separate from placement. |
 | Shared inventory | 🟢 [Janus shared publication](research/janus-helm.md#alpha-2-publication) and consumer read verified before and after refresh | Connect project binding resolution to recipe review. |
 | Catalog matching | 🟢 [Reviewer and operator agree](research/janus-helm.md#alpha-2-publication): 19 entries, three 3.6 suggestions plus one older 3.5 suggestion with a warning | [Cross-version RHOAI manifest adaptation is deferred](research/README.md#deferred-items) pending qualification of each version pair, starting with 3.5 → 3.6. |
 | Administrator UI | 🟡 [Read-only class API](classes.md#class-review-api) displays current decisions and blockers | Future UI decisions should call the same Python services as the CLI. |
 | Playbooks | 🟡 Local preview consumes adapter output | Complete [reference network metadata](https://github.com/openshift-psap/inference-playbooks/issues/298) and supply recipe content to ConfigIQ. |
 | ConfigIQ | 🟡 [Draft PR](https://github.com/redhat-performance/configiq/pull/396); plugin placement agreed | Add [Recipes](first-stage.md#11-recipes-in-configiq) to the left navigation and connect sizing to approved inventory. |
 | Installation | 🟢 [Janus Helm install](research/janus-helm.md#clean-administrator-install) and manual refresh passed | Repeat the [runbook](first-stage.md#12-janus-installation-rehearsal) with a second operator. |
-| Distribution | 🟢 [Public repository and verified GHCR image](publishing.md) | Janus refresh used the pinned image from `6c0a2c7`. |
+| Distribution | 🟢 [Public repository and verified GHCR image](publishing.md) | Janus refresh used the pinned image from `a1b2447`. |
 | Dashboard | 🔵 Planned | Demonstrate caller-authorized submission and lifecycle handoff. |
 | Upstream adoption | 🔵 [RHAII contribution plan](research/rhaii-upstream-plan.md) | Prepare locally; explicit approval per PR before pushing. Track [adapter transfer review](transfer-review.md) separately. |
 

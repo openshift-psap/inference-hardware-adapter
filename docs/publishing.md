@@ -1,5 +1,17 @@
 # Publishing the adapter image
 
+## Janus alpha 3 · 18 December 2026
+
+[Run 50372481735](https://github.com/thameem-abbas/inference-hardware-adapter/actions/runs/50372481735)
+published `a1b2447` (adapter `0.1.0a3`, chart `0.1.0-alpha.3`). The
+[provider-aware catalog rollout](research/janus-helm.md#alpha-3-infrastructure-metadata)
+used this refresh image:
+
+```yaml
+refresh:
+  image: ghcr.io/thameem-abbas/inference-hardware-adapter@sha256:3b9c1001cc4c8e39d0fdd1f910f6d9b684acfd74520871f80aa8dd7554cccf14
+```
+
 ## Janus alpha 2 · 18 December 2026
 
 [Run 50346940201](https://github.com/thameem-abbas/inference-hardware-adapter/actions/runs/50346940201)

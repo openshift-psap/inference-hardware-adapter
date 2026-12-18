@@ -73,7 +73,7 @@ the CLI before applying a proposal under the new policy.
 ## Alpha 2 publication
 
 **18 December 2026 · Live, passive only.** Release `iha` in
-`inference-hardware` is at revision 2, chart `0.1.0-alpha.2`, app `0.1.0a2`,
+`inference-hardware` was upgraded to revision 2, chart `0.1.0-alpha.2`, app `0.1.0a2`,
 [adapter commit `6c0a2c7`](../publishing.md#janus-alpha-2--18-december-2026).
 The upgrade preserved all three inventory ConfigMap UIDs and data. No
 serving workload, active network validation or GPU-buffer test was launched.
@@ -112,3 +112,19 @@ three indeterminate and twelve unsupported. Distributed screening still
 requires a recipe-specific binding and complete reference network metadata.
 The earlier launcher and reviewer checks used service account impersonation;
 a second human operator rehearsal remains open.
+
+## Alpha 3 infrastructure metadata
+
+**18 December 2026 · Live.** Upgraded `iha` in `inference-hardware` to
+revision 3, chart `0.1.0-alpha.3`, app `0.1.0a3` ([image pin](../publishing.md#janus-alpha-3--18-december-2026)).
+Helm preserved all three document UIDs and contents. The editor added
+only `infrastructure.provider: ibmcloud` to `h200-8-roce`. The reviewer
+verified the edit against the prior decision and applied the reviewed digest.
+
+The consumer read `ibmcloud`, `gx3d-160x1792x8h200` and `virtual-machine`.
+The manual CPU refresh under `restricted-v2` preserved the new catalog
+byte-for-byte. The selector, resource quantities, NAD mappings, saved
+snapshots and all 19 recipe outcomes matched the baseline. Repeat review
+reported `unchanged` with no blockers. No new permissions were granted:
+the restricted reviewer and refresh identity used Node provider schemes.
+The CronJob remains suspended. No GPU collection or benchmark was run.

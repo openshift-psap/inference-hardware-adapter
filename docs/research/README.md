@@ -4,9 +4,9 @@
 
 ## Current handoff
 
-- **Infrastructure context:** [Optional `infrastructure.provider`](../shared-inventory.md#optional-infrastructure-metadata) qualifies the instance type for future reference mappings. A read-only Janus preview detected `ibmcloud` from both OpenShift and Node evidence; the restricted reviewer agreed from Node schemes alone. Both reported the existing binding unchanged. Opt-in catalog publication passed fixtures only; the live alpha 2 catalog remains selector-only.
+- **Infrastructure context:** [Janus alpha 3](janus-helm.md#alpha-3-infrastructure-metadata) published `infrastructure.provider: ibmcloud`, the H200 instance type and guest virtualization metadata. The restricted consumer verified the new catalog before and after refresh. All 19 recipe outcomes, the selector and RDMA mapping stayed unchanged.
 
-- **Distribution:** [Janus alpha 2](janus-helm.md#alpha-2-publication) uses adapter `6c0a2c7` and the [public RHAII collector](../publishing.md#passive-collector) pinned to fork commit `d25cead`.
+- **Distribution:** Janus Helm revision 3 uses [adapter `a1b2447`](../publishing.md#janus-alpha-3--18-december-2026) and the [public RHAII collector](../publishing.md#passive-collector) pinned to fork commit `d25cead`.
 
 - **Live on Janus:** The [restricted launcher](../../deploy/collector/role.yaml) collected fresh snapshots on both H200 guests without exec. Temporary launcher resources were removed. The administrator approved `h200-8-roce` in shared inventory. The restricted consumer saw the same catalog revision after the manual CPU refresh. CronJob suspended.
 - **Offline:** [GPU–NIC locality replay](r5-janus-live.md#offline-locality-replay) found 32 same-NUMA pairs but only eight shared-root pairs per VM. Physical ACS remains unknown.
