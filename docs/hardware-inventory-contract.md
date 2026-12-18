@@ -2,7 +2,52 @@
 
 This design defines the proposed contracts for the [shared adapter](distributed-inference-inventory.md). The existing [JSON Schema](hardware-inventory-v1alpha1.schema.json) covers the initial `NodeTypeCatalog` and `HardwareInventory` examples only. The design below extends that draft. These are logical documents, not installed Kubernetes CRDs.
 
+**API decision:** `hardware.inference.openshift.io/v1alpha1`, subject to group ownership confirmation. Examples using `inventory.rhaii.io/v1alpha1` below illustrate the original internal draft only. The [R8 proposal](research/r8-api-contracts.md) describes the first release contract. Label prefixes are independent of API group names.
+
 ## Document boundaries
+
+**First-release storage:** [three namespaced ConfigMaps](shared-inventory.md)
+hold private `HardwareInventory`, administrator-edited `HardwareBinding`
+and consumer `NodeTypeCatalog` documents. `HardwareBinding` is the initial
+editable subset of the deployment profile design below. The draft schema
+for the original examples does not validate the new storage envelopes.
+
+**Playbooks authoring decision:** keep standalone, flat hardware profiles. No inheritance, parent resolution or override precedence in the matcher. Preserve existing profile IDs, revisions and provenance. The adapter's internal records below are not a checklist of required Playbooks fields. Keep workload-specific CPU and memory requests in the recipe and site allocation details in the deployment binding.
+
+## Minimum flat profile for Quick Deploy
+
+The [Playbooks proposal](research/r9-hierarchical-playbooks-profiles.md) adds two required accelerator facts: `form_factor` and `intra_node_interconnect`. Only whole, dedicated GPUs are supported. Detect MIG, time-slicing and MPS to explain rejection, not to offer them. Do not infer active partitioning from MIG capability alone. Shared RDMA is independent of GPU sharing.
+
+If the selected recipe requires multiple nodes, its referenced profile must specify the transport, RDMA requirement, participating ports per node and reference speed per port. Check the obligation at the recipe/profile join. A single-node recipe may omit networking. Extra management or unused ports do not contribute. Link speed must be documented, but a slower comparable target link is advisory. Missing reference data and lower observed performance are different cases.
+
+Use the selected recipe's effective per-role CPU and memory requests after platform overrides, checking each pod against its node and joint placement. Do not require a second copy on the hardware profile. Record MTU and GID evidence when available; automated selection and performance qualification are deferred.
+
+### Recipe fit and NVLink domains
+
+Evaluate the selected recipe's footprint, not the cluster total. If two eight-GPU nodes are needed and four suitable nodes exist, use two. Ignore unused NICs and unselected ports. Do not resize, redirect or warn solely because capacity is spare. If the target has only two four-GPU nodes, it cannot run a single TP8 stage per node. Offer ConfigIQ for a different layout. Also offer sizing when the recipe misses the user's SLO or lacks performance evidence for the requested workload. Pass intent only.
+
+Eight H200s in two isolated four-GPU NVLink domains are not one eight-GPU domain. For a TP8 recipe:
+
+- Unknown domain evidence → `indeterminate`. Obtain the peer matrix; do not infer a full domain from a count or `nvlink` label.
+- Known 4+4 split without a matching Playbooks performance record → `unsupported` (`untested_nvlink_domains`). Show a prominent warning and withhold Quick Deploy. A generic eight-GPU result is insufficient.
+- A record for that recipe revision, workload, TP8 layout and split topology permits review against the recorded layout. Verify the other requirements and SLOs; never represent the split as fully connected.
+- For ConfigIQ sizing, model the split as **two independent TP4 replicas**, one per domain. Verify that each can hold the model and the runtime can place each replica within one domain. This is a new evaluation, not an automatic rewrite, TP8, or a claim that the current renderer supports that placement.
+
+See the [single-node GLM-5.3-Flash fixture](../fixtures/glm-5.3-flash/rhoai-3.6/README.md).
+
+### Exact participating port count
+
+For each participating node, the approved binding must expose **exactly** the recipe's number of distinct participating data ports. Exclude unused and management ports. Count neither VF allocations nor shared RDMA units as physical ports. Unknown coverage is `indeterminate`; a known count difference is `incompatible` (`port_layout`) and blocks Quick Deploy.
+
+**Deferred substitution:** 8 × 200 Gbps and 4 × 400 Gbps both total 1,600 Gbps on paper. They are not interchangeable. Do not offset a missing port with higher link speed. With the same eight ports, a lower comparable speed alone remains a warning.
+
+### Link rate provenance
+
+Keep the recipe's `referenceMbps`, the provider's `advertisedMbps`, the
+device's `observedMbps` and a directional test's `measuredMbps` distinct.
+The last is payload throughput on a particular path, not a port capability.
+Report conflicting readings without overwriting observations or inferring
+another endpoint's performance. See [discovery inputs and example](discovery.md#link-rates-and-measured-throughput).
 
 Use `apiVersion` and `kind` for every document. Profile references resolve by name and approved content revision within the target cluster. Phase 0 may resolve them from static inputs; it does not require a service for each document.
 
@@ -68,6 +113,54 @@ The composite example describes the source allocation. For the Janus shared RDMA
 
 The adapter returns compatible class IDs or a specific mismatch/unknown reason. Match Playbooks requirements or evaluated ConfigIQ systems against trusted catalog mappings, not slug text. The initial sizing handoff passes only model and user intent; ConfigIQ collects SLOs. Keep profile and recipe details out of the handoff.
 
+### Accelerator reference catalog
+
+Use the AISimulate SDK directly as the first optional reference provider, aligned with [ConfigIQ's pin](https://github.com/redhat-performance/configiq/blob/f038af14906975fc2ef4343aaad6a4fec6c22132/services/aisimulators/pyproject.toml#L25-L26) (`aisim` 0.15.0, build `5be17f85`). Reuse `SupportedSystems` and `load_system_spec` rather than copying GPU specifications or parsing performance data. Keep only the identity aliases needed to match unambiguous variants. A family label alone does not distinguish H200 SXM from NVL.
+
+Both the SDK and a versioned offline snapshot should produce the same normalized reference facts. Record the provider, system ID, source revision and units in provenance. Do not use a provider's system ID as a deployment class key. If the SDK is unavailable, preserve independent recipe matching where evidence suffices. A future `configiq-py` provider should pass the same fixture comparisons without changing consumer contracts or silently changing decisions.
+
+| Fact | Example | Matching rule |
+|---|---|---|
+| Nominal product class | H200 SXM 141 GB | Identify the variant; this is not an allocation floor. |
+| Simulator reference | [AISim `h200_sxm`](https://github.com/redhat-performance/aisimulate/blob/5be17f85/python/aisim/src/aisim_core/systems/h200_sxm.yaml): 141 GiB | Keep separate from observed capacity. Modeled node width and bandwidth are not cluster observations either. |
+| Observed device capacity | Janus: 143,771 MiB | Report as observed, never as a recipe minimum. |
+
+
+Treat Playbooks `memory_per_gpu_gib` as nominal reference metadata. Preserve units and identify model and form factor directly. No minimum GPU memory field, threshold or tolerance is used. Host memory requests and simulator memory feasibility remain separate checks.
+
+### Partial-node prefill and decode
+
+**Decision · 18 December 2026.** Evaluate allocation per serving pod and
+role, not by total recipe GPU count. When an RDMA prefill or decode pod
+uses a subset of a node's GPUs, the first round includes only the following
+two allocation designs. Configuring independent GPU and NIC DRA claims
+or introducing another pairing mechanism is deferred.
+
+1. **SR-IOV all-port exposure.** Give each pod one VF from each participating
+   physical port through verified per-port pools and attachments. Whichever
+   GPU subset the device plugin assigns, the runtime can then see the local
+   NIC options. Verify actual locality and connectivity separately.
+2. **Existing composite resource (`composite.dra.io/gpu-nic-pair`).**
+   Use an approved site mapping that already implements the pairing.
+   Verify the allocation mechanism, distinct component identities, locality
+   and required network attachments. Request the pair once, without also
+   requesting its GPU or NIC components. A recipe containing the key does
+   not establish that the target cluster supports it.
+
+For eight GPUs and eight participating ports, assuming one GPU per TP rank,
+one TP group per pod, homogeneous packing and no rollout overlap:
+
+| Role layout | Pods per full node | VFs per pod | VFs consumed per node |
+|---|---:|---:|---:|
+| TP1 | 8 | 8 | 64 |
+| TP2 | 4 | 8 | 32 |
+
+The 64-VF workaround provisions eight VFs per port to accommodate TP1
+density. Mixed placements count concurrent pods per port, not TP ranks.
+VF exposure does not guarantee dedicated physical bandwidth. Do not fall
+back to the whole-node shared host-device binding. The current renderer
+rejects disaggregated layouts; these are requirements for future support.
+
 ### Shared RDMA versus SR-IOV
 
 The administrator-approved binding specifies **units per pod per resource key**, independently for each role. For SR-IOV, propose one VF per participating physical port as the starting policy, subject to administrator approval. Separate what a node advertises, what each pod consumes and which physical ports it must reach. A resource name such as `nvidia.com/roce` does not identify the allocation model. The Janus value `1` is not a default. See the [Kimi-K3 allocation matrix](research/r1-adaptation-matrix.md#network-allocation-per-serving-container).
@@ -106,15 +199,15 @@ Return a decision per candidate class with a list of reasons. Each reason identi
 
 | Decision | Example reason codes | Meaning |
 |---|---|---|
-| `compatible` | `network_speed_below_reference` (warning only) | All hard requirements match. Lower link speed alone warrants a warning and an optional ConfigIQ prompt in the UI. |
-| `mismatch` | `accelerator_variant`, `partition_mode`, `gpu_interconnect`, `gpus_per_node`, `target_exceeds_recipe` | Known accelerator, topology or layout difference. |
-| `mismatch` | `network_adapter`, `transport`, `rdma_capability`, `fabric_connectivity` | Required network adapter or capability differs. A speed warning cannot override these mismatches. |
-| `mismatch` | `runtime_version`, `platform_version`, `precision` | Known execution requirement differs. |
-| `mismatch` | `insufficient_nodes`, `insufficient_gpus`, `insufficient_cpu`, `insufficient_memory` | The installed eligible configuration cannot satisfy the requested roles jointly. This is not a measure of transient utilization. |
+| `compatible_with_warnings` | `network_speed_below_reference` (warning only) | All hard requirements match. Lower link speed alone warrants a warning and an optional ConfigIQ prompt in the UI. |
+| `incompatible` | `accelerator_variant`, `partition_mode`, `gpu_interconnect`, `gpus_per_node`, `gpu_domain_layout` | Known accelerator, topology or layout difference. |
+| `incompatible` | `network_adapter`, `transport`, `rdma_capability`, `fabric_connectivity` | Required network adapter or capability differs. A speed warning cannot override these mismatches. |
+| `incompatible` | `runtime_version`, `platform_version`, `precision` | Known execution requirement differs. |
+| `incompatible` | `insufficient_nodes`, `insufficient_gpus`, `insufficient_cpu`, `insufficient_memory` | The installed eligible configuration cannot satisfy the requested roles jointly. This is not a measure of transient utilization. |
 | `indeterminate` | `missing_binding`, `missing_evidence`, `conflicting_evidence`, `provider_unavailable` | Cannot establish a match. Identify the missing or disputed fact; never prescribe an inventory refresh by default. |
 | `unsupported` | `unsupported_layout`, `unsupported_binding` | The adapter cannot represent the target. |
 
-An access denial is a separate authorization response, not an empty catalog. A known blocker prevents Quick deploy even when other checks produce warnings. For example, two matching eight-GPU nodes with slower links can still qualify; two sixteen-GPU nodes cannot use the eight-GPU whole-node substitution. Direct larger target layouts to ConfigIQ. Whether unused additional matching nodes outside the requested layout should count as surplus is still open.
+An access denial is separate from an empty catalog. Keep every reason and report the highest-priority decision: `unsupported` → `incompatible` → `indeterminate` → `compatible_with_warnings` → `compatible`. Only the last two permit a manifest.
 
 ### Source authority and visible conflicts
 

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: inference-hardware-adapter
+description: Staged hardware inventory, catalog RBAC and optional on-demand refresh
+type: application
+version: 0.1.0-alpha.1
+appVersion: "0.1.0a1"

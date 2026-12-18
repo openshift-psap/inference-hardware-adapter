@@ -1,0 +1,22 @@
+apiVersion: hardware.inference.openshift.io/v1alpha1
+kind: StaticBinding
+source:
+  recipe: glm-5.3-flash-h200-x8-mtp3
+  hardwareDigest: sha256:551dcb891e0bae462deffd5bea78da2a073c0ea42bd9902a2ad264a5f3fc7d4b
+  commit: 677ce00d885a91274141c282f105746bf07acbb3
+  artifactDigest: sha256:1db8eb0b3910b2aa8cb1d9d87162d1a679e45adb8e8b0390b910f2e463ddfffd
+  accelerator: {vendor: nvidia, model: H200, variant: SXM, interconnect: nvlink}
+  gpuResource: nvidia.com/gpu
+  network: {transport: none}
+site:
+  project: chat
+  nodeType: local-h200
+  nodeSelector: {example.org/node-type: h200-8}
+  nodes: 4
+  accelerator: {vendor: nvidia, model: H200, variant: SXM, interconnect: nvlink}
+  dedicated: true
+  gpusPerNode: 8
+  domainSizes: [8]
+  allocatableMilliCPU: 64000
+  allocatableBytes: 549755813888
+  gpuResource: nvidia.com/gpu

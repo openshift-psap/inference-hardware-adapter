@@ -1,0 +1,6 @@
+collector/
+*.tgz
+*.local.yaml
+*.local.yml
+.DS_Store
+*.swp

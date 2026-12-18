@@ -1,0 +1,43 @@
+apiVersion: hardware.inference.openshift.io/v1alpha1
+kind: StaticBinding
+source:
+  recipe: kimi-k3-vllm-h200-pp2-tp8
+  hardwareDigest: sha256:8be8e6b196f94c3ee946bf26b8a38ba93cdb0534baaa2afeac401ed9ae3f3f79
+  commit: 71f55b0b5dbc51fface35740fcde21e7924fdc2f
+  artifactDigest: sha256:ca1c4d32c24f5dd034981d0533c51af0df6d02c4e7bbee9ada60e14f840b8861
+  accelerator: {vendor: nvidia, model: H200, variant: SXM, interconnect: nvlink}
+  gpuResource: composite.dra.io/gpu-nic-pair
+  # Explicit site qualification for the manual Janus substitution.
+  # The legacy recipe has no comparable per-port speed. Replay with a warning.
+  network: {transport: roce, portsPerNode: 8, manualReplay: true}
+site:
+  project: kimi-k3
+  nodeType: h200-8-roce
+  nodeSelector: {node.kubernetes.io/instance-type: gx3d-160x1792x8h200}
+  # Illustrative homogeneous class guarantees; not an automatic discovery result.
+  nodes: 2
+  accelerator: {vendor: nvidia, model: H200, variant: SXM, interconnect: nvlink}
+  dedicated: true
+  gpusPerNode: 8
+  domainSizes: [8]
+  allocatableMilliCPU: 159500
+  allocatableBytes: 1892713263104
+  gpuResource: nvidia.com/gpu
+  network:
+    transport: roce
+    allToAll: true
+    rdma: true
+    exclusivePorts: true
+    mode: shared
+    resource: nvidia.com/roce
+    unitsPerPod: 1
+    allocatableUnits: 8
+    ports:
+      - {slot: p0, nad: dhcp-host-device-port-1, interface: rail0, speedMbps: 200000}
+      - {slot: p1, nad: dhcp-host-device-port-2, interface: rail1, speedMbps: 200000}
+      - {slot: p2, nad: dhcp-host-device-port-3, interface: rail2, speedMbps: 200000}
+      - {slot: p3, nad: dhcp-host-device-port-4, interface: rail3, speedMbps: 200000}
+      - {slot: p4, nad: dhcp-host-device-port-5, interface: rail4, speedMbps: 200000}
+      - {slot: p5, nad: dhcp-host-device-port-6, interface: rail5, speedMbps: 200000}
+      - {slot: p6, nad: dhcp-host-device-port-7, interface: rail6, speedMbps: 200000}
+      - {slot: p7, nad: dhcp-host-device-port-8, interface: rail7, speedMbps: 200000}

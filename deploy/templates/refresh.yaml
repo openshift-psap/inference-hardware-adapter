@@ -1,0 +1,185 @@
+{{- if .Values.refresh.enabled }}
+{{- $reader := printf "iha-refresh-%s" .Release.Namespace }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: iha-refresh
+  labels:
+    {{- include "iha.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: iha-refresh
+  labels:
+    {{- include "iha.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["iha-inventory", "iha-catalog"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: iha-refresh
+  labels:
+    {{- include "iha.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: iha-refresh
+subjects:
+  - kind: ServiceAccount
+    name: iha-refresh
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $reader }}
+  labels:
+    {{- include "iha.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list"]
+  - apiGroups: ["mellanox.com"]
+    resources: ["nicclusterpolicies"]
+    verbs: ["list"]
+  - apiGroups: ["sriovnetwork.openshift.io"]
+    resources: ["sriovnetworknodestates"]
+    verbs: ["list"]
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceslices"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $reader }}
+  labels:
+    {{- include "iha.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $reader }}
+subjects:
+  - kind: ServiceAccount
+    name: iha-refresh
+    namespace: {{ .Release.Namespace }}
+{{- range .Values.refresh.nadProjects }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $reader }}
+  namespace: {{ . | quote }}
+  labels:
+    {{- include "iha.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: ["k8s.cni.cncf.io"]
+    resources: ["network-attachment-definitions"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $reader }}
+  namespace: {{ . | quote }}
+  labels:
+    {{- include "iha.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $reader }}
+subjects:
+  - kind: ServiceAccount
+    name: iha-refresh
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: iha-refresh-client
+  labels:
+    {{- include "iha.labels" . | nindent 4 }}
+data:
+  kubeconfig: |
+    apiVersion: v1
+    kind: Config
+    current-context: refresh
+    clusters:
+      - name: local
+        cluster:
+          server: https://kubernetes.default.svc
+          certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    contexts:
+      - name: refresh
+        context:
+          cluster: local
+          user: refresh
+    users:
+      - name: refresh
+        user:
+          tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: iha-refresh
+  labels:
+    {{- include "iha.labels" . | nindent 4 }}
+spec:
+  suspend: true
+  schedule: "0 0 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 300
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 3600
+      template:
+        spec:
+          serviceAccountName: iha-refresh
+          {{- with .Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: refresh
+              image: {{ include "iha.image" .Values.refresh.image }}
+              args:
+                - shared
+                - refresh
+                - --namespace
+                - {{ .Release.Namespace | quote }}
+                - --kubeconfig
+                - /etc/iha/kubeconfig
+              securityContext:
+                {{- include "iha.jobSecurity" . | nindent 16 }}
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+                - name: client
+                  mountPath: /etc/iha
+                  readOnly: true
+          volumes:
+            - name: tmp
+              emptyDir: {}
+            - name: client
+              configMap:
+                name: iha-refresh-client
+{{- end }}

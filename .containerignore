@@ -1,0 +1,9 @@
+*
+!pyproject.toml
+!uv.lock
+!LICENSE
+!src/
+!src/inference_hardware_adapter/
+!src/inference_hardware_adapter/*.py
+**/__pycache__/
+**/*.egg-info/

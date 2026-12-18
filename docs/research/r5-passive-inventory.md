@@ -1,8 +1,8 @@
 # R5 · Passive hardware discovery in RHAII Cluster Validation
 
-**Decision:** add an independent, opt-in snapshot path in RHAII. Reuse low-level readers, not the validation workflow. The adapter reads existing evidence and never starts collection. A busy node with no allocatable GPU left must still yield whatever inventory is visible. Missing visibility is a result, not a reason to reserve devices or run a probe.
+**Decision:** add an independent, opt-in snapshot path in RHAII. Reuse low-level readers, not the validation workflow. The adapter reads existing evidence by default; an administrator can opt into [packaged collection](../discovery.md#packaged-collection). A busy node with no allocatable GPU left must still yield whatever inventory is visible. Missing visibility is a result, not a reason to reserve devices or run a probe.
 
-Source review, 17 December 2026. [Upstream HEAD](https://github.com/opendatahub-io/rhaii-cluster-validation/tree/76d83b75f5e7c13c0a74e2979011cba9df4c0a13) and the [fork feature branch](https://github.com/thameem-abbas/rhaii-cluster-validation/tree/feat/passive-hardware-inventory) resolved to the [same revision](https://github.com/thameem-abbas/rhaii-cluster-validation/commit/76d83b75f5e7c13c0a74e2979011cba9df4c0a13). There is no fork-only collector to evaluate yet. This is a [Phase 1 design](../distributed-inference-inventory.md#phase-1-ownership), not a live capture or a claim about a released validator. R8 is deferred.
+Source review, 17 December 2026. [Upstream HEAD](https://github.com/opendatahub-io/rhaii-cluster-validation/tree/76d83b75f5e7c13c0a74e2979011cba9df4c0a13) and the [fork feature branch](https://github.com/thameem-abbas/rhaii-cluster-validation/tree/feat/passive-hardware-inventory) shared base `76d83b7`. **18 December update:** the local fork implementation passed [Janus validation](r5-janus-live.md). See the [upstream preparation plan](rhaii-upstream-plan.md) for review sequencing and publication restrictions. No upstream release is implied.
 
 ## Why the current path cannot serve as inventory
 

@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["bootstrap", "subjects", "refresh"],
+  "properties": {
+    "nodeSelector": {"type": "object", "additionalProperties": {"type": "string"}},
+    "bootstrap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "image"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "image": {"type": "string"}
+      }
+    },
+    "subjects": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "editors": {"$ref": "#/definitions/subjects"},
+        "publishers": {"$ref": "#/definitions/subjects"},
+        "consumers": {"$ref": "#/definitions/subjects"}
+      }
+    },
+    "refresh": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "image", "nadProjects"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "image": {"type": "string"},
+        "nadProjects": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63}
+        }
+      }
+    }
+  },
+  "definitions": {
+    "subjects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "name"],
+        "properties": {
+          "kind": {"enum": ["User", "Group", "ServiceAccount"]},
+          "name": {"type": "string", "minLength": 1},
+          "namespace": {"type": "string", "minLength": 1},
+          "apiGroup": {"enum": ["", "rbac.authorization.k8s.io"]}
+        },
+        "if": {"properties": {"kind": {"const": "ServiceAccount"}}},
+        "then": {"required": ["namespace"]}
+      }
+    }
+  }
+}

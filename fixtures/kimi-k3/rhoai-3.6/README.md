@@ -6,6 +6,7 @@
 |---|---|
 | [Reference](reference.yaml) · exact [Inference Playbooks platform manifest](https://github.com/openshift-psap/inference-playbooks/blob/71f55b0b5dbc51fface35740fcde21e7924fdc2f/models/kimi-k3/recipes/h200-x8-pp2-tp8-8k1k/manifests/rhoai-3.6/llminferenceservice.yaml) | `ca1c4d32c24f5dd034981d0533c51af0df6d02c4e7bbee9ada60e14f840b8861` |
 | [Janus candidate](janus-shared-rdma.yaml) · whole-node GPU and shared RDMA | `7a649a85c5f0a164cfc8840de1608d89540ca48b32661b108d87282c58f0230e` |
+| [Static site binding](site.yaml) · adapter input for offline replay | `e4e64c29e4f6f7e3bf53ee4263630b12a930b96394d2048005a2fb6ec1ca8fbf` |
 
 ## Review the changes
 

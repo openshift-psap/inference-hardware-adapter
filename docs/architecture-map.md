@@ -1,0 +1,269 @@
+# Inference hardware adapter · Architecture and progress
+
+**Last reviewed: 18 December 2026.** `adapter classes discover` now groups
+nodes and allocation offers before recipe selection. Janus yielded one
+two-node H200 candidate. [Catalog matching](classes.md#catalog-wide-matching)
+is available in Python, the CLI and the local API.
+**First-release storage: [versioned ConfigMaps](shared-inventory.md).**
+The [Helm installation lifecycle and consumer RBAC checks](research/janus-helm.md)
+passed on a Janus CPU worker. Next: qualify the optional refresh Job and
+publisher permissions. See the [first-stage plan](first-stage.md).
+Bare-metal testing is deferred until the owner confirms test access. See the
+[current working notes](research/README.md#current-handoff) for evidence and limitations.
+
+[Overview](#1-end-to-end-flow) · [Discovery](#2-hardware-discovery) ·
+[Compatibility](#3-compatibility-and-adaptation) · [Consumers](#4-playbooks-and-configiq) ·
+[Roadmap](#5-roadmap)
+
+🟢 Implemented in the current worktrees · 🟡 Partial or needs confirmation ·
+🔵 Planned · ⚪ External owner. Dashed arrows show planned connections.
+Live results are identified separately. Green does not imply upstream release.
+
+## 1. End-to-end flow
+
+```mermaid
+flowchart TB
+    subgraph Inputs["Workload requirements"]
+        PB["🟢 Playbooks recipe"]
+        CI["🔵 ConfigIQ output"]
+    end
+    subgraph Site["Target cluster"]
+        K["🟢 Kubernetes API<br/>Nodes, resources, policies, NADs"]
+        R["🟢 RHAII passive inventory<br/>GPU, NUMA, PCI, RDMA, drivers"]
+        E["🟢 Scoped GPU-buffer results<br/>Separate from passive discovery"]
+    end
+    K --> D["🟢 Adapter discovery"]
+    K --> Classes["🟢 Recipe-independent class candidates"]
+    R -->|Saved snapshots| Classes
+    Classes --> ClassAPI["🟢 Python, CLI and GET /v1/classes"]
+    ClassAPI -.-> AdminUI["🔵 Administrator UI"]
+    AdminUI -.-> ClassReview["🟢 Local class approval and revocation"]
+    Classes -->|CLI or Python| ClassReview
+    ClassReview -->|Decision status| ClassAPI
+    ClassReview --> MatchCatalog["🟢 Catalog-wide hardware screening"]
+    Classes --> Shared["🟡 Shared ConfigMap publication<br/>Offline tests only"]
+    Shared --> MatchCatalog
+    Shared -.-> CI
+    PB --> MatchCatalog
+    DSC["⚪ Ready DataScienceCluster release"] --> Rank["🟢 Exact versions first<br/>Older minor versions with warnings"]
+    MatchCatalog --> Rank
+    Rank -->|Select recipe for binding review| D
+    R --> D
+    E --> D
+    PB --> D
+    D --> C["🟢 Candidate binding"]
+    C --> A["🟢 Administrator review<br/>Declarations and local approval"]
+    A --> M["🟢 Compatibility engine"]
+    PB --> M
+    CI -.-> M
+    M --> V["🟢 Decision, reasons and conflicts"]
+    V -->|Eligible| Y["🟢 Adapted YAML and field changes"]
+    V -->|Blocked| B["🟢 Reasons only"]
+    Y --> L["🟢 CLI and local REST API"]
+    L --> P["🟡 Playbooks preview"]
+    PB -.-> Recipes["🔵 ConfigIQ plugin · Recipes"]
+    L -.-> Recipes
+    Recipes -.-> S["🔵 Dashboard submission<br/>Caller permissions"]
+    S -.-> O["⚪ Native RHOAI lifecycle"]
+```
+
+**Where the working flow stops:** the core adapter returns a review result.
+The [Phase 0 service](research/phase-0-janus.md) proved that a manually adapted
+Kimi-K3 deployment could serve inference on Janus. It did not exercise a
+dashboard submission path. The adapter itself does not require RHOAI or DRA.
+
+## 2. Hardware discovery
+
+```mermaid
+flowchart TD
+    Cluster["adapter classes discover"] --> Providers["GPU, shared RDMA, SR-IOV and composite offers"]
+    Providers --> Group["Group equal hardware and offers"]
+    Group --> Report["Shared Python class report"]
+    Report --> CLI["adapter classes discover"]
+    Report --> HTTP["GET /v1/classes"]
+    Snapshots -->|Optional| Group
+    Start["adapter discover + recipe and project"] --> Pool["Find one matching dedicated GPU pool"]
+    Pool -->|Missing or ambiguous| Stop["Stop and explain"]
+    Pool -->|Selected| Mode{"Evidence source?"}
+    Mode -->|API only| Join["Join node and network facts"]
+    Mode -->|Saved snapshots| Verify["Check scope, Node UIDs and membership"]
+    Mode -->|Opt-in collection| Pod["Schedule one isolated pod per node"]
+    Pod --> Read["Read sysfs, procfs and nvidia-smi"]
+    Read --> Log["Read JSON log and verify identity"]
+    Log --> Cleanup["Delete pod by UID and recheck Node"]
+    Cleanup --> Verify
+    Verify -->|Mismatch| Stop
+    Verify -->|Match| Join
+    Snapshots["Saved RHAII snapshots"] --> Verify
+    Snapshots --> Local["🟢 adapter locality<br/>Offline GPU × port matrices"]
+    Net["Resource pools and Multus NADs"] --> Join
+    Join --> Facts["Derive domains, PCI mappings and observed rates"]
+    Review["Optional stack review and path measurements"] --> Facts
+    Active["GPU test records + pre-test pins"] --> Coverage["Distinct paths by registration"]
+    Coverage --> Facts
+    Facts --> Candidate["DiscoveredBinding YAML"]
+    Candidate --> Inspect["adapter inventory"]
+    Inspect -->|Missing evidence| Admin["Administrator verifies or corrects inputs"]
+    Admin --> Start
+    Inspect -->|Reviewed| Approve["adapter approve: pin revision locally"]
+    Approve --> Recheck["Recheck live inventory before rendering"]
+    Recheck -->|Revision changed| Inspect
+    Recheck -->|Revision matches| Match["Evaluate compatibility"]
+```
+
+**Janus evidence:** two IBM Cloud H200 guests. The packaged collector ran
+under `restricted-v2` without host networking, service-account tokens, host
+mounts, `pods/exec` or GPU reservations. Replaying the saved snapshots
+produced byte-identical candidate YAML. See [packaged collection](discovery.md#packaged-collection),
+[permissions](permissions.md#packaged-collector) and [live results](research/r5-janus-live.md).
+
+| Capability | Current evidence | Remaining question |
+|---|---|---|
+| 🟢 [Class discovery](classes.md) | [Janus](research/r5-janus-live.md#recipe-independent-class-discovery): eight composite endpoint matches per member, no extra GPUs counted | Janus remains unreviewed. SR-IOV capacity was tested with fixtures only. |
+| 🟢 GPU and CPU topology | Per VM: 8 H200s, 56 directed NV18 links, one domain of 8, two NUMA domains | Compare against physical topology and split-domain hardware. |
+| 🟢 RoCE discovery | 8 active Ethernet RDMA ports per VM; PCI-based NAD mapping works without host interface names | Interface-name bindings need additional visibility. |
+| 🟡 Link speed | 400 Gb/s advertised, 200 Gb/s guest-reported, [386.11 Gb/s measured on one path](research/r5-janus-live.md#follow-up-single-port-bandwidth-measured) | [Why the VF reports 200](research/janus-vf-speed-discrepancy.md) remains unresolved. No extrapolation to other ports. |
+| 🟢 [GPU–NIC locality](inventory.md#offline-gpu-to-port-locality) | [64 pairs per VM](research/r5-janus-live.md#offline-locality-replay): 32 same NUMA, eight shared roots and bridges | Physical comparison deferred. Guest paths do not guarantee placement. |
+| 🟡 GPUDirect | [Four GPU-buffer passes](research/r5-janus-live.md#gpu-buffer-validation): peer memory and DMA-BUF in both directions | Tested paths passed; both pool-wide assessments remain **unknown**. Physical ACS is hidden. |
+| 🟡 Fabric and ownership | [128 directed paths passed](research/r1-multus.md) in a separate test | Administrators still confirm all-to-all reachability, allocation semantics and exclusive port use. |
+
+The current Janus discovery candidate is **not approved**. Missing exclusive
+port confirmation blocks it. Missing recipe speed remains a warning under the
+explicit legacy replay policy.
+
+### Shared inventory and admin edits
+
+```mermaid
+flowchart TD
+    Helm["🟢 Helm install: create missing documents only"] --> Private
+    Helm --> Draft["iha-staged"]
+    Draft --> Review
+    Helm -.-> Job["Optional suspended refresh template"]
+    Job -->|Manual Job| Fresh
+    Admin["Administrator edits"] --> Draft
+    Review["shared review: compare draft and applied settings"]
+    Live["Node, provider and NAD reads"] --> Review
+    Private["iha-inventory: snapshots and last applied bindings"] --> Review
+    Review --> Apply{"shared apply: same digest and no blockers?"}
+    Apply -->|No| Hold["Reject and request fresh review"]
+    Apply -->|Yes| Private
+    Fresh["shared refresh: live reads and optional new snapshots"] --> Check["Recheck applied settings only"]
+    Private --> Check
+    Check -->|Drift| Withhold["Keep settings, withdraw affected entries"]
+    Check -->|Still approved| Publish["iha-catalog: approved names and selectors"]
+    Apply -->|Approved| Publish
+    Withhold --> Publish
+    Publish --> Consumer["Restricted consumer read"]
+```
+
+Helm upgrades and rollbacks manage the installation, not the three live
+documents. Refresh never writes the draft or applies edits. [Manual remapping](shared-inventory.md#tracked-follow-up-hardware-replacement)
+is required after a class identity change. Standard GPU and uniform whole-node
+shared RoCE are covered by offline tests; live publication remains unverified.
+
+## 3. Compatibility and adaptation
+
+```mermaid
+flowchart TB
+    Recipe["Pinned recipe and hardware requirements"] --> Checks
+    Site["Trusted static binding or live-reviewed candidate"] --> Checks
+    Checks["Evaluate all applicable checks"] --> GPU["Model, variant, dedicated GPUs,<br/>interconnect and domain layout"]
+    Checks --> Capacity["Node count, CPU, memory and GPU allocation"]
+    Checks --> Network["Distributed only: transport, port count,<br/>rates, resources, NADs and fabric"]
+    Network --> Direct["Check GPUDirect if required"]
+    Network -.-> Partial["🔵 Partial-node prefill or decode"]
+    Partial -.-> VF["🔵 SR-IOV: one VF per participating port per pod"]
+    Partial -.-> DRA["🔵 Existing composite resource<br/>composite.dra.io/gpu-nic-pair"]
+    GPU --> Decision["Keep all reasons and apply precedence"]
+    Capacity --> Decision
+    Direct --> Decision
+    Decision -->|Unsupported, incompatible or indeterminate| Block["Withhold manifest"]
+    Decision -->|Compatible, with or without warnings| Adapt["Bind site resources, selectors and attachments"]
+    Adapt --> Output["Preserve recipe settings; return YAML, digest and diff"]
+```
+
+Strongest decision wins: `unsupported` → `incompatible` → `indeterminate` →
+`compatible_with_warnings` → `compatible`. A slower comparable port can warn;
+extra bandwidth cannot replace missing ports. A split 4+4 NVLink layout
+does not satisfy an unqualified TP8 requirement. See the [hardware contract](hardware-inventory-contract.md)
+and [offline examples](offline-cli.md).
+
+For [partial-node prefill and decode](hardware-inventory-contract.md#partial-node-prefill-and-decode),
+the first round targets per-port SR-IOV or the existing composite pair
+resource. Independent GPU and NIC DRA configuration is deferred. Whole-node
+shared RDMA is not a fallback. Current P/D layouts remain unsupported.
+
+## 4. Playbooks and ConfigIQ
+
+```mermaid
+flowchart TB
+    subgraph Plugin["ConfigIQ plugin · agreed integration"]
+        Recipes["🔵 Left navigation: Recipes"]
+        Recipes -.-> Choice{"Suitable recipe and user intent?"}
+        Choice -.->|Customize or no recipe| Intent["🔵 Pass model and intent only"]
+        Intent -.-> SLO["🔵 Size and deploy: collect SLOs and optimize"]
+    end
+    Choice -.->|Quick Deploy| PB["🟢 Playbooks: preserve tested recipe"]
+    Ref["🔵 AISimulate SDK reference data"] -.-> SLO
+    Pool["🟡 Approved hardware inventory<br/>Local or staged ConfigMaps"] -.-> SLO
+    Pool --> Adapter["🟢 Shared adapter: check and bind"]
+    PB --> Adapter
+    SLO -.-> Adapter
+    Adapter --> Preview["🟡 Review manifest and changes"]
+    Preview -.-> Dashboard["🔵 Dashboard submits as caller"]
+    Dashboard -.-> Runtime["⚪ RHOAI manages service"]
+```
+
+The [Recipes integration](first-stage.md#11-recipes-in-configiq) follows
+Yuchen’s v1.4 experience inside ConfigIQ. The standalone preview is a
+development aid. Playbooks owns tested settings. ConfigIQ owns optimization, including future
+evaluation of independent TP4 replicas on split hardware. The adapter checks
+the selected configuration; it does not merge arguments from both sources.
+See [API design](research/r8-api-contracts.md) and [profile design](research/r9-hierarchical-playbooks-profiles.md).
+
+## 5. Roadmap
+
+```mermaid
+flowchart TD
+    Now["🟢 Packaged discovery on Janus"] --> Paths["🟢 Offline GPU–NIC locality"]
+    Paths --> Evidence["🟢 Scoped GPUDirect evidence on Janus"]
+    Paths -.-> Metal["🔵 Deferred until access<br/>Bare-metal paths and ACS"]
+    Metal -.-> Qualification["🔵 Physical qualification"]
+    Evidence --> Classes["🟢 Recipe-independent class discovery"]
+    Classes --> Review["🟢 Local class approval and revocation"]
+    Review --> Match["🟢 Catalog-wide hardware screening"]
+    Match --> Shared["🟡 Staged ConfigMaps: offline verified"]
+    Shared --> Access["🔵 Next: restricted access qualification"]
+    Shared --> Consumers["🔵 ConfigIQ plugin: Recipes and sizing"]
+    Shared --> Chart["🟢 Helm lifecycle and consumer RBAC on Janus"]
+    Registry["🟡 GHCR adapter image workflow"] --> Chart
+    Chart --> Install["🔵 Refresh Job and second-operator rehearsal"]
+```
+
+This is the recommended work order. The table tracks work across repositories,
+independently of the [original design phases](distributed-inference-inventory.md).
+
+| Workstream | Status | Next evidence or deliverable |
+|---|---|---|
+| Phase 0 inference | 🟢 Janus passed | Retain the [reference manifest and diff](../fixtures/kimi-k3/rhoai-3.6/README.md). |
+| Core adapter | 🟢 Python, CLI, local API, compatibility and rendering | Extend [fixture coverage](../fixtures/glm-5.3-flash/rhoai-3.6/README.md) as new hardware is qualified. |
+| RHAII collector | 🟢 Packaged and tested on VMs | Test the [launcher Role](../deploy/collector/role.yaml) with a dedicated identity. Bare-metal comparison awaits owner access. |
+| GPUDirect and active tests | 🟢 [Scoped transfer import](discovery.md#gpu-buffer-validation) verified on Janus | Keep partial evidence scoped; define required paths for future hardware classes. |
+| Fabric and allocation | 🟡 Whole-node shared RoCE validated; composite recipe input supported | Qualify per-port SR-IOV and `composite.dra.io/gpu-nic-pair` target bindings. Other DRA configurations, Topograph and placement optimization are deferred. |
+| Hardware classes and approvals | 🟢 [Local hardware approval](classes.md#local-hardware-approval), separate from recipe-binding approval | Keep local decisions separate from shared publication. |
+| Shared inventory | 🟡 [ConfigMap workflow](shared-inventory.md) passed offline preservation, drift and conflict tests | Verify named Roles and restart behavior on Janus after the benchmark. |
+| Catalog matching | 🟢 [Janus screening](research/r5-janus-live.md#catalog-screening): 19 entries, three 3.6 suggestions plus one older 3.5 suggestion with a warning | [Cross-version RHOAI manifest adaptation is deferred](research/README.md#deferred-items) pending qualification of each version pair, starting with 3.5 → 3.6. |
+| Administrator UI | 🟡 [Read-only class API](classes.md#class-review-api) displays current decisions and blockers | Future UI decisions should call the same Python services as the CLI. |
+| Playbooks | 🟡 Local preview consumes adapter output | Complete [reference network metadata](https://github.com/openshift-psap/inference-playbooks/issues/298) and supply recipe content to ConfigIQ. |
+| ConfigIQ | 🟡 [Draft PR](https://github.com/redhat-performance/configiq/pull/396); plugin placement agreed | Add [Recipes](first-stage.md#11-recipes-in-configiq) to the left navigation and connect sizing to approved inventory. |
+| Installation | 🟢 [Janus Helm lifecycle](research/janus-helm.md) passed with synthetic state, including rollback and reinstall | Verify the optional refresh Job and repeat the [runbook](first-stage.md#12-janus-installation-rehearsal) with a second operator. |
+| Distribution | 🟡 [Public adapter repository and GHCR workflow](publishing.md) | Verify the published digest and package access before enabling refresh. |
+| Dashboard | 🔵 Planned | Demonstrate caller-authorized submission and lifecycle handoff. |
+| Upstream adoption | 🔵 [RHAII contribution plan](research/rhaii-upstream-plan.md) | Prepare locally; explicit approval per PR before pushing. Track [adapter transfer review](transfer-review.md) separately. |
+
+### Keeping this map current
+
+Update this map and the [working notes](research/README.md#current-handoff)
+in the same change. Keep review dates, status, next steps and deferrals aligned.
+Show changed flows and milestones here; record evidence, limitations and
+handoff details in the notes. Keep raw identifiers in private snapshots.

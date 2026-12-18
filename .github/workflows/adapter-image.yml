@@ -1,0 +1,89 @@
+name: Adapter image
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - '.github/workflows/adapter-image.yml'
+      - 'Containerfile'
+      - 'LICENSE'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'src/**'
+      - 'deploy/**'
+      - 'tests/**'
+      - 'fixtures/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: v4.2.2
+      - run: helm lint --strict deploy
+      - run: uv run --locked --python 3.12 pytest -q
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build and smoke-test the adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          tag="sha-$GITHUB_SHA"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || exit 1
+            tag="$GITHUB_REF_NAME"
+          fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          git archive HEAD Containerfile pyproject.toml uv.lock LICENSE src/inference_hardware_adapter |
+            docker build --platform linux/amd64 -f Containerfile \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --label "org.opencontainers.image.version=$tag" \
+              --label "org.opencontainers.image.licenses=Apache-2.0" \
+              -t "$image:$tag" -
+          docker run --rm --network none --read-only --cap-drop ALL "$image:$tag" shared --help
+          docker run --rm --network none --read-only --entrypoint oc "$image:$tag" version --client
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish and report the immutable Helm reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker push "$IMAGE:$TAG" | tee "$RUNNER_TEMP/push.log"
+          digest=$(awk '/digest: sha256:/ {print $3}' "$RUNNER_TEMP/push.log" | tail -1)
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          {
+            echo "Published \`$IMAGE:$TAG\`"
+            echo '```yaml'
+            echo 'refresh:'
+            echo "  image: $IMAGE@$digest"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -6,22 +6,14 @@
 
 Provisioned `dhcp-host-device-port-1` through `dhcp-host-device-port-8` in the `kimi-k3` namespace after server dry-run. All eight stored CNI configurations matched the requested PCI address, DHCP IPAM, `sbr-v110`, gateway and `addSourceHints: true` on readback. No owner references or resource injection annotations. The workload owns the single shared RDMA request per serving container. Creating the definitions alone does not move interfaces.
 
-| NAD suffix | Pod interface | PCI address | SBR gateway |
-|---|---|---|---|
-| 1 | rail0 | `0000:a3:00.0` | `10.0.0.1` |
-| 2 | rail1 | `0000:ad:00.0` | `10.1.0.1` |
-| 3 | rail2 | `0000:b7:00.0` | `10.2.0.1` |
-| 4 | rail3 | `0000:c1:00.0` | `10.3.0.1` |
-| 5 | rail4 | `0000:cb:00.0` | `10.4.0.1` |
-| 6 | rail5 | `0000:d5:00.0` | `10.5.0.1` |
-| 7 | rail6 | `0000:df:00.0` | `10.6.0.1` |
-| 8 | rail7 | `0000:e9:00.0` | `10.7.0.1` |
+NAD suffixes 1–8 map to `rail0`–`rail7`. Keep actual PCI and gateway
+mappings in private site configuration. Addresses below are illustrative.
 
 Select the same eight mappings on leader and worker. These persistent definitions use the earlier test chain with stable names; the 128-path result below was obtained with temporary definitions, not a new serving run. Recheck PCI mappings, DHCP daemon, SBR installation and exclusive port availability on replacement nodes.
 
 ## Eight ports · live result
 
-Run `iha-eight-8495bbb` used two pods, one per idle H200 VM, with the pinned Kimi runtime, **one** shared `nvidia.com/roce` unit per pod, no GPUs and the same eight namespace-local NADs. For `rail0` through `rail7`, the PCI bus bytes were `a3 ad b7 c1 cb d5 df e9`, respectively. Each NAD used the host-device/DHCP chain below, with its own `10.<rail>.0.1` gateway. The active host DHCP peers matched these addresses.
+The run used two pods, one per idle H200 VM, with the pinned Kimi runtime, **one** shared `nvidia.com/roce` unit per pod, no GPUs and the same eight namespace-local NADs. Each NAD used the host-device/DHCP chain below with a separate gateway verified against the host DHCP peer.
 
 | Check | Observed |
 |---|---|
@@ -44,15 +36,15 @@ After confirming idle GPUs, no active workload claims or RDMA contexts and only 
   "cniVersion": "0.3.1",
   "name": "port8",
   "plugins": [
-    {"type": "host-device", "pciBusID": "0000:e9:00.0", "ipam": {"type": "dhcp"}},
-    {"type": "sbr-v110", "gateways": ["10.7.0.1"], "addSourceHints": true}
+    {"type": "host-device", "pciBusID": "0000:03:00.0", "ipam": {"type": "dhcp"}},
+    {"type": "sbr-v110", "gateways": ["192.0.2.1"], "addSourceHints": true}
   ]
 }
 ```
 
 - DHCP returned the original per-VM IPv4 addresses on `rail7` with MTU 9000. Both pods kept the default route on `eth0`. Table 100 selected the configured gateway for a source-bound off-subnet route lookup. This was not an off-subnet data transfer.
 - TCP echo passed both ways with automatic and explicit `rail7` source selection, and separately over the primary pod network.
-- The first verbs attempt used an incorrect ordinal (`mlx5_7`) and failed to transition the queue pair. Resolve `/sys/bus/pci/devices/0000:e9:00.0/infiniband` and check the GID netdevice instead. On both nodes `mlx5_0`, port 1, GID index 3 mapped to `rail7` and its DHCP IPv4 address as RoCEv2. Run `iha-port8-1bd432a` passed `ibv_rc_pingpong` for 10 iterations in each client/server orientation. This checks host-buffer connectivity, not throughput or GPUDirect.
+- The first verbs attempt used an incorrect ordinal (`mlx5_7`) and failed to transition the queue pair. Resolve `/sys/bus/pci/devices/<BDF>/infiniband` and check the GID netdevice instead. On both nodes `mlx5_0`, port 1, GID index 3 mapped to `rail7` and its DHCP IPv4 address as RoCEv2. `ibv_rc_pingpong` passed for 10 iterations in each client/server orientation. This checks host-buffer connectivity, not throughput or GPUDirect.
 - After both attempts the temporary pods and NADs were removed. Verified both original host interface names, NetworkManager profile UUIDs, IPs and IPv4 routes including metrics. Both ports were ACTIVE and MTU 9000 after cleanup.
 
 ## Earlier IPVLAN baseline
@@ -81,14 +73,14 @@ The supplied three-node H100 example chains `host-device` with DHCP and a custom
 
 | Binary | Static gateway | Destination-only traffic |
 |---|---|---|
-| Supplied `sbr-custom` | `gateway: "10.7.0.1"` | `preserveDefaultRoutes: true` |
-| Upstream `sbr` with [PR 1217](https://github.com/containernetworking/plugins/pull/1217), including [v1.10.0](https://github.com/containernetworking/plugins/blob/v1.10.0/plugins/meta/sbr/main.go) | `gateways: ["10.7.0.1"]` | `addSourceHints: true` adds preferred sources to connected subnet routes in the main table. It does not promise to preserve arbitrary default routes. |
+| Supplied `sbr-custom` | `gateway: "192.0.2.1"` | `preserveDefaultRoutes: true` |
+| Upstream `sbr` with [PR 1217](https://github.com/containernetworking/plugins/pull/1217), including [v1.10.0](https://github.com/containernetworking/plugins/blob/v1.10.0/plugins/meta/sbr/main.go) | `gateways: ["192.0.2.1"]` | `addSourceHints: true` adds preferred sources to connected subnet routes in the main table. It does not promise to preserve arbitrary default routes. |
 
 Use one NAD per participating port. The Janus DHCP DaemonSet was ready on 8/8 nodes; that does not prove successful leases in a pod.
 
 **Installed binary check (Dec 17):** both GPU nodes exposed only `/var/lib/cni/bin/sbr` under `sbr*` through the DHCP DaemonSet's host mount. Both had SHA-256 `653dc776d0bcbe5b6b2f293a0f0a8d7759f4f827b541ecf4286acda915a20253`. The banner reported `version unknown`; embedded Go metadata identified `github.com/containernetworking/plugins` at `v0.0.0-20261103175546-f9ec6aa5caa0` (`vcs.modified=false`). The hash-verified binary contained the `table` and `prevResult` JSON tags but neither `gateways` nor `addSourceHints`, nor the custom `preserveDefaultRoutes` field. The installed build lacks the required upstream options. CNI protocol versions are not plugin release versions.
 
-For the example port 8, the Janus guests expose `enp233s0` and `dev21` respectively at `0000:e9:00.0` on the same `10.7.0.0/16` subnet. The [OpenShift host-device source](https://github.com/openshift/containernetworking-plugins/blob/release-4.22/plugins/main/host-device/host-device.go) supports `pciBusID`, a candidate for a single NAD shared by both roles. Its config does not declare `isRdma`; verify verbs access separately. Confirm the actual per-subnet gateways with the administrator. Do not infer `.1` from the prefix alone.
+For port 8, the Janus guests expose different interface names at the same guest PCI address on the same subnet. The [OpenShift host-device source](https://github.com/openshift/containernetworking-plugins/blob/release-4.22/plugins/main/host-device/host-device.go) supports `pciBusID`, a candidate for a single NAD shared by both roles. Its config does not declare `isRdma`; verify verbs access separately. Confirm the actual per-subnet gateways with the administrator. Do not infer `.1` from the prefix alone.
 
 Unlike IPVLAN, `host-device` moves a real interface into the pod network namespace. Require an approved maintenance window or reserved nodes, no competing NIC consumers, and a restoration procedure before testing. Start with one port per VM, verifying DHCP, source-bound and destination-only routes, preservation of primary pod networking, GIDs and restoration of the host interface, addresses and routes after pod deletion. Then extend to all eight attachments.
 

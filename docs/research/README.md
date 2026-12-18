@@ -1,4 +1,32 @@
-# Adapter working notes · 17 December 2026
+# Adapter working notes
+
+**Last reviewed: 18 December 2026.** See the [architecture map](../architecture-map.md) for the flows and [roadmap](../architecture-map.md#5-roadmap) for the work order.
+
+## Current handoff
+
+- **Distribution:** Repository visibility is public under `thameem-abbas`. The [adapter GHCR workflow](../publishing.md) uses repository-scoped publishing permissions. Check the digest and anonymous pull separately; repository visibility alone does not make container packages public. The RHAII fork is separate.
+
+- **Live on Janus:** [Packaged RHAII collection](r5-janus-live.md#packaged-collector) passed on both H200 guests under `restricted-v2`. Replaying the saved snapshots reproduced the candidate YAML. Testing the [launcher Role](../../deploy/collector/role.yaml) with a dedicated identity remains open.
+- **Offline:** [GPU–NIC locality replay](r5-janus-live.md#offline-locality-replay) found 32 same-NUMA pairs but only eight shared-root pairs per VM. Physical ACS remains unknown. The discovered binding still needs exclusive port confirmation and approval.
+- **Active GPU validation:** [Four Janus transfers](r5-janus-live.md#gpu-buffer-validation) passed on one local GPU–NIC pair per node. [Registration-specific import](../discovery.md#gpu-buffer-validation) counted two directions each for DMA-BUF and peer memory. The stack pins matched before and after testing. Neither method has pool-wide coverage.
+- **Allocation decision:** Keep the [first round](../distributed-inference-inventory.md#first-release-scope) to the existing standard GPU paths and `composite.dra.io/gpu-nic-pair`. For [partial-node RDMA prefill/decode](../hardware-inventory-contract.md#partial-node-prefill-and-decode), qualify per-port SR-IOV or the existing composite resource. The Janus run replaced composite demand with whole-node shared RDMA; it did not validate composite allocation. Independent GPU and NIC DRA configuration remains deferred.
+- **Class discovery:** [Janus readback](r5-janus-live.md#recipe-independent-class-discovery) produced one candidate with two members. Each had eight physical GPUs, eight shared units and eight composite endpoint matches. These are alternative offers. A synthetic SR-IOV fixture verified the eight-PF × eight-VF capacity calculation; no live VF allocation was tested.
+- **Local hardware review:** [Approval and revocation](../classes.md#local-hardware-approval) use exact revisions and local decisions. Fixtures covered stale revisions, blocked approvals, superseded revocations and API refresh. Live Janus discovery reported `unreviewed`; no approval was saved for Janus.
+- **Future administrator UI:** The [local class API](../classes.md#class-review-api) and CLI use `review_classes`. `approve_class` and `revoke_class` are library operations exposed through the CLI. HTTP remains read-only.
+- **Catalog screening:** [CLI and HTTP matched on Janus](r5-janus-live.md#catalog-screening) using an isolated, temporary SXM approval. RHOAI 3.6.0 was discovered dynamically. Three exact-version suggestions precede one older 3.5 suggestion. All older targets show a warning; three distributed entries need network evidence. Hardware fit is independent of artifact support. The operator's actual class remains unreviewed.
+- **First-stage scope:** [All seven P0 deliverables](../first-stage.md#p0--required-work) are agreed. The first release uses [versioned ConfigMaps](../shared-inventory.md) with distinct editor, publisher and consumer access.
+- **Offline verification:** `shared refresh` never reads or writes `iha-staged`. Tests preserved drafts across refresh, rejected stale reviews, withheld changed bindings, retained unaffected classes and exercised write conflicts. Standard GPU and uniform whole-node shared RoCE are supported in this initial workflow. Per-role overrides and composite publication remain open.
+- **Next:** Qualify the optional refresh Job and [publisher permissions](../permissions.md#shared-inventory). Janus control tasks may run on CPU-only workers during the benchmark without GPU or network-device allocations. Defer fresh GPU collection and serving tests.
+- **P1-11:** [Recipes belongs inside the ConfigIQ plugin](../first-stage.md#11-recipes-in-configiq) as a left-nav item. Use Yuchen’s v1.4 combined mockup for recipe details and sizing transitions. Keep the future administrator UI separate.
+- **P1-12:** [Helm chart](../../deploy/README.md) `0.1.0-alpha.1` packages adapter `0.1.0a1` installation resources. [Janus lifecycle test](janus-helm.md) passed: install, upgrade, restricted consumer authorization, rollback, uninstall and reinstall preserved the three synthetic ConfigMaps. Test namespace removed. The local adapter image passed non-root smoke checks. Refresh Job and second-operator rehearsal remain open; the L4 lab is excluded.
+- **P1-13:** [RHAII upstream preparation](rhaii-upstream-plan.md) is local only. Prepare the discussion draft and synthetic example first. **Explicit approval is required per PR before any push or submission.**
+
+## Deferred items
+
+- **Assisted hardware remapping:** [Three-way comparison plan](../shared-inventory.md#tracked-follow-up-hardware-replacement). Preserve applied and staged intent when an identity changes; require manual remapping and a fresh approval for now.
+
+- **Cross-version RHOAI manifest adaptation:** Keep [older same-major recipes visible with a warning](../classes.md#catalog-wide-matching). Defer adapting an older manifest for a newer release until the source and target versions are qualified together. The first case is RHOAI 3.5 → 3.6. [Janus screening](r5-janus-live.md#catalog-screening) verified suggestions only.
+- **Bare-metal comparison:** Wait for the owner to confirm access before the [bare-metal replay](../distributed-inference-inventory.md#bare-metal-replay-plan). Offline work can proceed independently.
 
 **Phase 0 live inference passed.** The [adapted Kimi-K3 manifest](../../fixtures/kimi-k3/rhoai-3.6/README.md) reached Ready in 24m 43s and returned HTTP 200 with the expected answer. See the [live run record](phase-0-janus.md) for NCCL transport, startup timing and TLS limitations.
 
@@ -9,6 +37,7 @@
 | Platform | RHOAI 3.6 target, two eight-H200 VMs. The pipeline preset is installed. The exact Kimi-K3 checkpoint reported 2/2 downloaded copies. Recheck launch behavior and access under the serving UID. |
 | Node prerequisites | [SBR v1.10.0 installer](https://github.com/thameem-abbas/toolbox/tree/main/openshift/networking/sbr) added `sbr-v110` alongside managed `sbr` on both nodes. The installer was temporary; replacement nodes need verification and installation. |
 | Network test | [R1 evidence](r1-multus.md): eight temporary Multus host-device attachments per pod, DHCP, SBR tables 100–107, MTU 9000 and RoCEv2 GID 3. Both directions passed 8 same-subnet and 56 cross-subnet pairs each. |
+| Port speed | [Single-port host-memory test](r5-janus-live.md#follow-up-single-port-bandwidth-measured): 386.11 Gb/s mean one-way on `mlx5_0`, despite guest reports of 200 Gb/s. [Driver investigation](janus-vf-speed-discrepancy.md) and [rate handling](../discovery.md#link-rates-and-measured-throughput). |
 | Teardown | Both test pods and all temporary NADs were removed. IPv4 addresses, links and host default routes returned. NetworkManager changed 13/16 runtime profile UUIDs and all connected IPv4 route metrics. Review that behavior before repeating. |
 | Persistent resources | [Eight NADs](r1-multus.md#persistent-janus-attachments--17-december-2026) in `kimi-k3`: `dhcp-host-device-port-1` through `-8`, mapped to `rail0` through `rail7`. Server dry-run and readback passed. These names were provisioned after the pod test. No resource injection annotations. |
 | Resource ownership | For this binding each `main` container requests and limits eight dedicated GPUs and **one** shared `nvidia.com/roce` unit. The eight host-device moves require exclusive port access; the shared resource does not enforce it. |
@@ -22,12 +51,13 @@
 | R2 · [KServe](r2-kserve.md) | Both roles scheduled on separate nodes with expected image, resources, environment and eight attachments each | Duplicate port warning did not block this runtime. |
 | R3 · [Janus baseline](r3-janus.md) | Historical pre-provisioning snapshot | Use R1 for current NAD status. |
 | R4 · [Argument ownership](r4-arguments.md) and [comparison](r4-reconciliation.md) | Adapter scope settled | No cross-source argument reconciliation. Model-specific parser selection is deferred to ConfigIQ and does not block adapter work. |
-| R5 · [Passive inventory](r5-passive-inventory.md) | Design review complete; fork and upstream at `76d83b7` | Propose a separate opt-in snapshot path without GPU reservations or benchmarks. VM and bare-metal comparison pending. |
+| R5 · [Passive inventory](r5-passive-inventory.md) | [Packaged collection](r5-janus-live.md#packaged-collector), [locality replay](r5-janus-live.md#offline-locality-replay) and [snapshot import](../discovery.md#optional-passive-rhaii-snapshots) passed | [Running stack matched](r5-janus-live.md#passive-gpudirect-stack-check); [GPU-buffer results](r5-janus-live.md#gpu-buffer-validation) apply only to tested paths. Physical comparison deferred. |
 | R6 · [Resource providers](r6-resource-providers.md) | Design investigation complete | Review allocation versus attachment evidence and provider fixtures. |
-| R7 · [Hardware classification](r7-hardware-classification.md) | Design investigation complete | Resolve nominal versus observed H200 memory and incomplete reference NIC specifications. |
-| R8 · API specification | Next: design review using R1–R7 | Reconcile the draft schema with the [contract](../hardware-inventory-contract.md) before implementation. |
+| R7 · [Hardware classification](r7-hardware-classification.md) | [Candidate generation and catalog matching](../classes.md#catalog-wide-matching) exercised on Janus | Complete reference NIC specifications and shared persistence. |
+| R8 · [API specification](r8-api-contracts.md) | First version `hardware.inference.openshift.io/v1alpha1` pending group ownership confirmation | Nominal GPU memory, [split-domain matching](../hardware-inventory-contract.md#recipe-fit-and-nvlink-domains) and decision precedence agreed. [Single-node TP8 fixture](../../fixtures/glm-5.3-flash/rhoai-3.6/README.md) added. |
+| R9 · [Playbooks hardware profiles](r9-hierarchical-playbooks-profiles.md) | Flat profiles, mandatory form factor and interconnect, whole dedicated GPUs only | Require participating port count and per-port speed for multi-node recipes. Defer automated MTU and GID checks. |
 
-## Before the next live run
+## Before repeating Phase 0 inference
 
 1. Confirm the [Phase 0](../phase-0-multi-node-manifests.md) site binding, project, maintenance window, idle GPUs and exclusive ports. Check both nodes still match the tested PCI, DHCP and SBR configuration.
 2. Review the pinned manifest diff for **both** roles: one replica, PP2 × TP8, no composite keys, one writer for each resource, identical approved placement and all eight attachments. Verify how the pinned runtime parses the worker's `--port 8000` from both the PP preset and `VLLM_ADDITIONAL_ARGS` before accepting the launch.

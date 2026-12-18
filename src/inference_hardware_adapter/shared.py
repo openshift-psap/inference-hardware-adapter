@@ -1,0 +1,403 @@
+"""Shared, versioned inventory. Only administrators write the staging document."""
+
+from datetime import datetime, timezone
+import json
+import re
+import subprocess
+from typing import Annotated, Literal
+
+from pydantic import Field, model_validator
+import yaml
+
+from .classes import _discover_classes
+from .catalog import _screen
+from .class_review import class_blockers
+from .core import Findings, digest
+from .documents import VERSION, Label, Network, Record, Resource, Slug, load_yaml, qualified_name
+from .inventory import InventoryError, inspect_network_nads, pci_address
+
+Pin = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
+INVENTORY = ("iha-inventory", "inventory.yaml")
+STAGE = ("iha-staged", "bindings.yaml")
+CATALOG = ("iha-catalog", "catalog.yaml")
+
+
+class SharedNetwork(Record):
+    project: Slug
+    fabricGroup: Slug
+    resource: Resource
+    unitsPerPod: int = Field(gt=0)
+    nads: list[Slug] = Field(min_length=1)
+    allToAll: bool
+    exclusivePorts: bool
+
+
+class Binding(Record):
+    classId: Pin
+    formFactor: str = Field(pattern=r"^(SXM[0-9]*|PCIE)$")
+    sharedRoce: SharedNetwork | None = None
+
+
+class NamedBinding(Binding):
+    name: Slug
+
+
+class Stage(Record):
+    apiVersion: Literal[VERSION]
+    kind: Literal["HardwareBinding"]
+    bindings: list[NamedBinding]
+
+    @model_validator(mode="after")
+    def unique(self):
+        for key in ("name", "classId"):
+            if len({getattr(b, key) for b in self.bindings}) != len(self.bindings):
+                raise ValueError("Duplicate binding name or class")
+        return self
+
+
+class Decision(Record):
+    binding: Binding
+    revision: Pin
+    approvedAt: str
+    active: bool
+    withheldReasons: list[Label] = Field(default_factory=list)
+
+
+class Inventory(Record):
+    apiVersion: Literal[VERSION]
+    kind: Literal["HardwareInventory"]
+    snapshots: list[dict]
+    applied: dict[Slug, Decision]
+    refreshedAt: str | None = None
+
+
+class NodeType(Record):
+    name: Slug
+    nodeSelector: dict[str, Label] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_keys(self):
+        for key in self.nodeSelector:
+            qualified_name(key)
+        return self
+
+
+class Publication(Record):
+    revision: Pin
+
+
+class Catalog(Record):
+    apiVersion: Literal[VERSION] = VERSION
+    kind: Literal["NodeTypeCatalog"] = "NodeTypeCatalog"
+    nodeTypes: list[NodeType]
+    metadata: Publication | None = None
+
+    @model_validator(mode="after")
+    def validate_names(self):
+        if len({t.name for t in self.nodeTypes}) != len(self.nodeTypes):
+            raise ValueError("Duplicate node type")
+        return self
+
+
+class ConfigMaps:
+    """Use only named GET and resourceVersion-guarded replace on installed objects."""
+
+    def __init__(self, reader, namespace):
+        if not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", namespace):
+            raise InventoryError("invalid_namespace")
+        self.reader = reader
+        self.namespace = namespace
+
+    def read(self, key):
+        name, field = key
+        obj = self.reader.get(f"/api/v1/namespaces/{self.namespace}/configmaps/{name}")
+        meta = obj["metadata"]
+        if (
+            meta["name"] != name
+            or meta["namespace"] != self.namespace
+            or not meta.get("resourceVersion")
+            or meta.get("deletionTimestamp")
+        ):
+            raise InventoryError("invalid_configmap_identity")
+        doc = load_yaml(obj["data"][field].encode())
+        if doc.get("apiVersion") != VERSION or not doc.get("kind"):
+            raise InventoryError("invalid_document_version")
+        return obj, doc
+
+    def prepare(self, key, obj, document):
+        name, field = key
+        if key not in (INVENTORY, CATALOG) or obj["metadata"]["name"] != name:
+            raise InventoryError("invalid_write_target")
+        raw = document.model_dump(exclude_none=True)
+        text = yaml.safe_dump(raw, sort_keys=False)
+        if load_yaml(text.encode()) != raw:
+            raise InventoryError("configmap_roundtrip_failed")
+        data = {**obj["data"], field: text}
+        if sum(len(v.encode()) for v in data.values()) > 1024 * 1024:
+            raise InventoryError("configmap_too_large")
+        return {**obj, "data": data}
+
+    def replace(self, obj):
+        try:
+            proc = subprocess.run(
+                [
+                    self.reader.executable,
+                    f"--kubeconfig={self.reader.kubeconfig}",
+                    "--request-timeout=20s",
+                    "-n",
+                    self.namespace,
+                    "replace",
+                    "-f",
+                    "-",
+                    "-o",
+                    "json",
+                ],
+                input=json.dumps(obj).encode(),
+                capture_output=True,
+                timeout=25,
+                check=True,
+            )
+        except subprocess.CalledProcessError as exc:
+            raise InventoryError(
+                "configmap_conflict"
+                if b"conflict" in exc.stderr.lower()
+                else "configmap_write_failed"
+            ) from exc
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise InventoryError("configmap_write_failed") from exc
+        return json.loads(proc.stdout)
+
+
+def _network_evidence(reader, network, candidate, snapshots, issues):
+    pools = candidate["allocations"].get("shared", {}).get("unitsByResource", {})
+    if pools.get(network.resource, 0) < network.unitsPerPod:
+        issues.add("insufficient_shared_units")
+    if not network.allToAll or not network.exclusivePorts or candidate["nodes"] < 2:
+        issues.add("unconfirmed_fabric_or_ownership")
+    if len(set(network.nads)) != len(network.nads):
+        issues.add("duplicate_attachment")
+    ports = [
+        dict(slot=f"p{i}", interface=f"rail{i}", nad=name) for i, name in enumerate(network.nads)
+    ]
+    net = Network(mode="shared", transport="roce", ports=ports)
+    findings = Findings()
+    pins, devices = inspect_network_nads(reader, network.project, net, findings)
+    issues.update(reason["code"] for _, reason in findings.rows)
+    for row in snapshots:
+        for addr in devices:
+            matching = [p for p in row["ports"] if pci_address(p.get("bdf")) == addr]
+            if (
+                len(matching) != 1
+                or matching[0].get("state") != "ACTIVE"
+                or matching[0].get("layer") != "Ethernet"
+            ):
+                issues.add("unverified_port")
+    return pins
+
+
+def _evaluate(reader, bindings, inventory):
+    report, members = _discover_classes(reader, inventory.snapshots, retain_retired=True)
+    classes = {c["classId"]: c for c in report["classes"]}
+    rows = {}
+    for name, b in sorted(bindings.items()):
+        candidate = classes.get(b.classId)
+        issues = set()
+        pins = {}
+        if not candidate:
+            issues.add("class_missing")
+        else:
+            issues.update(class_blockers(candidate))
+            if "devicePlugin" not in candidate["allocations"]:
+                issues.add("standard_gpu_required")
+            if candidate["hardware"]["formFactor"] not in (None, b.formFactor):
+                issues.add("form_factor_conflict")
+            if b.sharedRoce:
+                try:
+                    pins = _network_evidence(
+                        reader, b.sharedRoce, candidate, members[b.classId], issues
+                    )
+                except (InventoryError, ValueError, KeyError, TypeError, AttributeError):
+                    issues.add("attachment_lookup_failed")
+        revision = digest(
+            [name, b.model_dump(), candidate and candidate["revision"], pins, sorted(issues)]
+        )
+        rows[name] = dict(revision=revision, blockers=sorted(issues))
+    return report, classes, rows
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _change(before, after, row):
+    if after is None:
+        return "remove"
+    if before is None:
+        return "add"
+    if not before.active:
+        return "restore"
+    if before.binding != after:
+        return "edit"
+    if before.revision != row["revision"]:
+        return "revalidate"
+    return "unchanged"
+
+
+def _publication(entries, applied):
+    pins = [(entry.name, applied[entry.name].revision) for entry in entries]
+    return Catalog(nodeTypes=entries, metadata=Publication(revision=digest(pins)))
+
+
+class SharedInventory:
+    def __init__(self, reader, namespace):
+        self.reader = reader
+        self.maps = ConfigMaps(reader, namespace)
+
+    def catalog(self):
+        return Catalog.model_validate(self.maps.read(CATALOG)[1]).model_dump(exclude_none=True)
+
+    def match(self, catalog):
+        """Recheck the last publication against live evidence; never consult draft edits."""
+        published = self.catalog()
+        inventory = Inventory.model_validate(self.maps.read(INVENTORY)[1])
+        bindings = {name: d.binding for name, d in inventory.applied.items()}
+        report, classes, rows = _evaluate(self.reader, bindings, inventory)
+        current = []
+        for entry in published["nodeTypes"]:
+            name = entry["name"]
+            saved = inventory.applied.get(name)
+            if (
+                not saved
+                or not saved.active
+                or rows[name]["blockers"]
+                or saved.revision != rows[name]["revision"]
+            ):
+                continue
+            candidate = classes[saved.binding.classId]
+            if candidate["selector"] != entry["nodeSelector"]:
+                continue
+            current.append(
+                dict(
+                    candidate,
+                    nodeType=name,
+                    approvalBlockers=[],
+                    localApproval=dict(
+                        state="approved",
+                        decisionId=saved.revision,
+                        formFactor=saved.binding.formFactor,
+                    ),
+                )
+            )
+        report["classes"] = current
+        result = _screen(catalog, self.reader, report)
+        result["withheld"] = sorted(set(bindings) - {c["nodeType"] for c in current})
+        return result
+
+    def _review(self):
+        obj, raw = self.maps.read(INVENTORY)
+        inventory = Inventory.model_validate(raw)
+        stage = Stage.model_validate(self.maps.read(STAGE)[1])
+        bindings = {
+            b.name: Binding.model_validate(b.model_dump(exclude={"name"})) for b in stage.bindings
+        }
+        report, classes, rows = _evaluate(self.reader, bindings, inventory)
+        changes = []
+        for name in sorted(set(bindings) | set(inventory.applied)):
+            before = inventory.applied.get(name)
+            after = bindings.get(name)
+            row = rows.get(name, {})
+            changes.append(
+                dict(
+                    name=name,
+                    action=_change(before, after, row),
+                    previous=before.model_dump(exclude_none=True) if before else None,
+                    proposed=after.model_dump(exclude_none=True) if after else None,
+                    **row,
+                )
+            )
+        review = dict(
+            apiVersion=VERSION,
+            kind="HardwareBindingReview",
+            changes=changes,
+            revision=digest([obj["metadata"]["uid"], changes]),
+            classes=report["classes"],
+            skipped=report["skipped"],
+            providerErrors=report["providerErrors"],
+        )
+        return obj, inventory, classes, bindings, rows, review
+
+    def review(self):
+        return self._review()[-1]
+
+    def _publish(self, catalog_obj, obj, inventory, classes):
+        entries = [
+            NodeType(name=name, nodeSelector=classes[d.binding.classId]["selector"])
+            for name, d in sorted(inventory.applied.items())
+            if d.active
+        ]
+        # Keep only unaffected, previously published decisions during the write.
+        old = Inventory.model_validate(load_yaml(obj["data"][INVENTORY[1]].encode()))
+        prior = Catalog.model_validate(load_yaml(catalog_obj["data"][CATALOG[1]].encode()))
+        keep = [
+            e
+            for e in entries
+            if e in prior.nodeTypes
+            and e.name in old.applied
+            and old.applied[e.name].active
+            and old.applied[e.name].revision == inventory.applied[e.name].revision
+        ]
+        updated = self.maps.prepare(INVENTORY, obj, inventory)
+        catalog = self.maps.prepare(CATALOG, catalog_obj, _publication(entries, inventory.applied))
+        interim = self.maps.replace(
+            self.maps.prepare(CATALOG, catalog_obj, _publication(keep, inventory.applied))
+        )
+        self.maps.replace(updated)
+        if entries != keep:
+            self.maps.replace({**interim, "data": catalog["data"]})
+        return [e.name for e in entries]
+
+    def apply(self, revision):
+        catalog_obj, _ = self.maps.read(CATALOG)
+        obj, inventory, classes, bindings, rows, review = self._review()
+        if review["revision"] != revision:
+            raise InventoryError("revision_changed")
+        if any(r["blockers"] for r in rows.values()):
+            raise InventoryError("binding_has_blockers")
+        now = _now()
+        inventory.applied = {
+            name: inventory.applied[name]
+            if _change(inventory.applied.get(name), b, rows[name]) == "unchanged"
+            else Decision(binding=b, revision=rows[name]["revision"], approvedAt=now, active=True)
+            for name, b in bindings.items()
+        }
+        return {"published": self._publish(catalog_obj, obj, inventory, classes)}
+
+    def refresh(self, snapshots=None):
+        catalog_obj, _ = self.maps.read(CATALOG)
+        try:
+            obj, raw = self.maps.read(INVENTORY)
+            inventory = Inventory.model_validate(raw)
+            if snapshots is not None:
+                inventory.snapshots = list(snapshots)
+            bindings = {name: d.binding for name, d in inventory.applied.items()}
+            report, classes, rows = _evaluate(self.reader, bindings, inventory)
+        except (InventoryError, ValueError, KeyError, TypeError, AttributeError):
+            self.maps.replace(self.maps.prepare(CATALOG, catalog_obj, _publication([], {})))
+            raise
+        for name, decision in inventory.applied.items():
+            row = rows[name]
+            if row["blockers"] or row["revision"] != decision.revision:
+                decision.active = False
+                decision.withheldReasons = row["blockers"] or ["revision_changed"]
+        inventory.refreshedAt = _now()
+        published = self._publish(catalog_obj, obj, inventory, classes)
+        return dict(
+            published=published,
+            withheld=sorted(set(bindings) - set(published)),
+            withheldReasons={
+                k: d.withheldReasons for k, d in inventory.applied.items() if not d.active
+            },
+            classes=report["classes"],
+            skipped=report["skipped"],
+            providerErrors=report["providerErrors"],
+        )

@@ -1,6 +1,8 @@
 # Transfer review · inference-hardware-adapter
 
-**Requested destination:** `openshift-psap/inference-hardware-adapter`, public after acceptance. Retain Git history and Apache-2.0 licensing. The Playbooks reference and its adapted copy carry the [upstream MIT notice](../fixtures/kimi-k3/rhoai-3.6/LICENSE.playbooks).
+**Current home:** public at `thameem-abbas/inference-hardware-adapter`.
+**Proposed destination:** `openshift-psap/inference-hardware-adapter` after
+maintainer acceptance. Retain Git history and Apache-2.0 licensing. The Playbooks reference and its adapted copy carry the [upstream MIT notice](../fixtures/kimi-k3/rhoai-3.6/LICENSE.playbooks).
 
 ## Evidence for maintainers
 

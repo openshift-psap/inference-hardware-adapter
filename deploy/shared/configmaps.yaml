@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: iha-inventory
+data:
+  inventory.yaml: |
+    apiVersion: hardware.inference.openshift.io/v1alpha1
+    kind: HardwareInventory
+    snapshots: []
+    applied: {}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: iha-staged
+data:
+  bindings.yaml: |
+    apiVersion: hardware.inference.openshift.io/v1alpha1
+    kind: HardwareBinding
+    # Edit this document only. An empty list withdraws all entries on apply.
+    bindings: []
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: iha-catalog
+data:
+  catalog.yaml: |
+    apiVersion: hardware.inference.openshift.io/v1alpha1
+    kind: NodeTypeCatalog
+    nodeTypes: []

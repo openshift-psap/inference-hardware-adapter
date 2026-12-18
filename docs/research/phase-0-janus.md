@@ -1,6 +1,6 @@
 # Phase 0 · Janus live run
 
-17 December 2026, 17:40:59 UTC · `kimi-k3/kimi-k3-vllm-h200-pp2-tp8` · UID `287a8460-50a9-44be-90f9-dd46d34b6395`
+17 December 2026, 17:40:59 UTC · Kimi-K3 TP8 × PP2
 
 The reviewed [shared-RDMA fixture](../../fixtures/kimi-k3/rhoai-3.6/janus-shared-rdma.yaml) was submitted unchanged after all 16 H200s reported zero usage, no competing claims or network workloads were found, and no user RDMA contexts or transmit activity were observed. The pinned checkpoint reported 2/2 copies available.
 

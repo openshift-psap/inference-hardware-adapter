@@ -1,0 +1,22 @@
+# Install once per namespace. Live documents are not Helm values.
+# Applies only to control jobs, never to inference workloads.
+nodeSelector: {}
+
+bootstrap:
+  enabled: true
+  image: quay.io/openshift/origin-cli@sha256:bd267b71ced377a02c5cd863af60fe040fba25bfe83570ac79e1997ab81dc23a
+
+# Kubernetes RBAC subjects. No user or group is bound by default.
+subjects:
+  editors: []
+  publishers: []
+  consumers: []
+
+# Grant the separate pod-launcher Role only in a dedicated collection namespace.
+# This chart installs the shared inventory into its own namespace.
+refresh:
+  enabled: false
+  # Set to the published adapter image@sha256:... to install the suspended template.
+  image: ""
+  # List every project referenced by applied sharedRoce mappings.
+  nadProjects: []

@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "inference-hardware-adapter"
+version = "0.1.0a1"
+description = "Offline hardware matching and site binding for inference manifests"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = ["pydantic>=2.10,<3", "PyYAML>=6.0.2,<7", "rfc8785>=0.1.4,<1"]
+
+[project.scripts]
+adapter = "inference_hardware_adapter.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8,<10"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100

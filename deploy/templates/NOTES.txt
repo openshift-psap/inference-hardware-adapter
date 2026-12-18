@@ -1,0 +1,15 @@
+{{ .Chart.Name }} chart {{ .Chart.Version }} / adapter {{ .Chart.AppVersion }}
+
+Inventory namespace: {{ .Release.Namespace }}
+Check the shared catalog:
+  adapter shared catalog --namespace {{ .Release.Namespace }} --kubeconfig "$KUBECONFIG"
+Edit proposals only in:
+  oc -n {{ .Release.Namespace }} edit configmap iha-staged
+Review changes:
+  adapter shared review --namespace {{ .Release.Namespace }} --kubeconfig "$KUBECONFIG"
+
+Helm does not manage the contents of the three live inventory ConfigMaps.
+{{ if .Values.refresh.enabled }}
+Refresh is suspended. After initial snapshot import, run one refresh at a time:
+  oc -n {{ .Release.Namespace }} create job iha-refresh-$(date +%s) --from=cronjob/iha-refresh
+{{ end }}

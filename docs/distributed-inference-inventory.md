@@ -10,7 +10,8 @@ Start with a model and the user's intent. As soon as Playbooks determines there 
 |---|---|
 | **Quick deploy** · requirements satisfied | Select a compatible class, collect missing site choices, adapt the pinned platform manifest, review and confirm. No simulation required. |
 | Matching capabilities but lower network speed | Warn that recipe performance may differ. Keep Quick deploy available and prompt the user to explore ConfigIQ. |
-| More accelerators in the target layout than the recipe uses | Direct the user to ConfigIQ rather than silently expanding the recipe or leaving GPUs unused within a whole-node pod. |
+| Spare nodes or unused ports | Keep the recipe footprint. Spare capacity alone does not trigger sizing. |
+| Untested workload, insufficient recipe SLO, or no matching per-node layout | Offer ConfigIQ with the user's intent. For [two isolated four-GPU domains](hardware-inventory-contract.md#recipe-fit-and-nvlink-domains), evaluate two TP4 replicas rather than assuming TP8. |
 | **Size with ConfigIQ** · no suitable recipe, or the user chooses customization | Pass only model identity and explicit user intent. Prompt for service-level objectives (SLOs) before sizing. Use the evaluated configuration and supported renderer, then the same site binding and review. |
 | Missing evidence, permission, storage or network binding | Explain the specific blocker. Do not claim incompatibility from missing evidence or assume the simulator can resolve a cluster access problem. |
 | Unsupported target | Offer an alternative recipe or supported sizing path. Never fabricate support, publish a partial manifest or silently fall back. |
@@ -84,7 +85,7 @@ Develop passive discovery on the [RHAII validation fork](https://github.com/tham
 | Area | Required coverage |
 |---|---|
 | Serving layouts | Single-node aggregate including non-RDMA, multi-node pipeline parallelism, multi-node data parallelism and wide expert parallelism. Qualify prefill/decode separately when supported. |
-| Resource mappings | Standard GPU resources with shared RDMA (whole-node GPU pods) and SR-IOV/Multus. Composite DRA is the reference. NVIDIA GPU DRA with `dra.net` or `dra-driver-sriov` is optional. |
+| Resource mappings | Standard GPU resources alone, with whole-node shared RDMA, or with per-port SR-IOV/Multus. The only first-round paired strategy is the existing `composite.dra.io/gpu-nic-pair` resource. Independent GPU and NIC DRA configuration is deferred. |
 | Fabrics | Both RoCE and InfiniBand. Run the broad distributed matrix on RoCE and a minimal representative subset on IB. Record tested combinations individually rather than implying every layout works on both. |
 | Accelerators | NVIDIA first. Other vendors are deferred. |
 

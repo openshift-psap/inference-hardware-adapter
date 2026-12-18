@@ -10,7 +10,7 @@ Resolve each reference by name and approved content revision in the target clust
 
 | Component | What must hold for every member | What stays separate |
 |---|---|---|
-| `HardwareProfile` | Exact accelerator vendor, model, variant/form factor, nominal memory class, physical count per node, partition shape and sharing mode. Match required GPU peer connectivity and host architecture. Meet explicit per-device capacity, CPU and host memory minima. | A physical GPU, a MIG instance and a time share are different units. More memory or a newer GPU does not substitute for another SKU. |
+| `HardwareProfile` | Exact accelerator vendor, model, form factor, dedicated physical count and peer topology. Check CPU and host memory requests per recipe role. | A physical GPU, a MIG instance and a time share are different units. More memory or a newer GPU does not substitute for another SKU. |
 | `NetworkProfile` | Exact adapter variant, transport, participating port count and arrangement, RDMA capability and required features, including GPUDirect or locality when specified. Compare each participating link's speed separately. | Resource keys, NAD names and rail aliases are site details. `none` explicitly requires no RDMA; unknown networking is not `none`. |
 | `FabricGroup` | One transport, resolved Node UIDs, specific participating endpoints and all-to-all evidence for that set. | Identical NICs on isolated fabrics do not form one pool. A group name is not a capability. |
 | `DeploymentProfile` | One hardware and one network revision, the required group for distributed RDMA, and approved allocation and attachment rules for each role. Resolve `spec.nodeType` to exactly one catalog entry. | Use the catalog selector directly. Allocation methods may differ from the source only under an explicit, supported mapping that preserves the required capabilities. |
@@ -55,12 +55,12 @@ Suppress affected entries before changing membership or on known failure. Reconc
 
 Use the pinned Playbooks platform artifact **or** a supported evaluated ConfigIQ configuration. Preserve that source's runtime, precision, flags, parallelism and role differences. [No cross-source argument reconciliation](../distributed-inference-inventory.md#serving-configuration-ownership). Resolve trusted requirement mappings; neither a slug nor an omitted requirement supplies evidence of equality.
 
-- **Exact shape.** Check GPU and network requirements above, platform/runtime support, role counts, replicas and placement together. For a whole-node layout, two 8-GPU nodes cannot be replaced by one 16-GPU node or four 4-GPU nodes. A larger requested target is `target_exceeds_recipe`: direct it to ConfigIQ, never expand the recipe or strand GPUs inside a whole-node allocation.
-- **Speed exception.** Lower comparable per-link speed alone yields `network_speed_below_reference`, still `compatible`; explain possible performance impact and optionally offer sizing. Equal or faster links need no warning. Never offset a missing port with bandwidth or waive a different adapter, transport or RDMA feature. Compare like units and scopes, not aggregate bandwidth against a per-port rate.
+- **Exact shape.** Match the selected recipe against its requested footprint. Spare nodes or unused NICs never trigger resizing. A two-node TP8 × PP2 recipe cannot fit two four-GPU nodes. Offer independent sizing in ConfigIQ if no tested recipe fits the workload and SLOs.
+- **Speed exception.** Lower comparable per-link speed alone yields `network_speed_below_reference`, `compatible_with_warnings`; explain possible performance impact and optionally offer sizing. Equal or faster links need no warning. Never offset a missing port with bandwidth or waive a different adapter, transport or RDMA feature. Compare like units and scopes, not aggregate bandwidth against a per-port rate.
 - **Joint fit.** Check distinct nodes, per-pod allocatable CPU/memory, accelerators, concurrent port/pool demand, placement constraints and rollout overlap. Every node the role can land on must support its binding. Do not add overlapping provider pools. A fit is structural, not a reservation, scheduling prediction or readiness result.
 - **Binding.** For every RoCE role, including composite, require a project-resolvable Multus NAD selection per participating interface. Check effective quantities and a single writer per resource per container. A claim must not duplicate an extended resource. A shared unit does not guarantee exclusive NIC access. Eight pooled VFs do not guarantee eight-port coverage. See [R1 allocation rules](r1-adaptation-matrix.md#network-allocation-per-serving-container).
 
-Return all applicable [reasons per candidate and evaluated revision](../hardware-inventory-contract.md#compatibility-results). Known differences are `mismatch`; missing or disputed necessary facts, unavailable providers or missing bindings are `indeterminate`; unrepresentable layouts or mechanisms are `unsupported`. No blocker permits a deployable manifest. Permission denial is separate. Missing site evidence is not a sizing problem. For surplus, customization or no suitable recipe, hand off **model and user intent only**; ConfigIQ asks for SLOs. A handoff does not promise renderer support.
+Return all applicable [reasons per candidate and evaluated revision](../hardware-inventory-contract.md#compatibility-results). Known differences are `incompatible`; missing or disputed necessary facts, unavailable providers or missing bindings are `indeterminate`; unrepresentable layouts or mechanisms are `unsupported`. No blocker permits a deployable manifest. Permission denial is separate. Missing site evidence is not a sizing problem. For unmet SLOs, untested workloads, customization or no suitable recipe, hand off **model and user intent only**; ConfigIQ asks for SLOs. A handoff does not promise renderer support.
 
 ## Replay fixtures
 
@@ -72,24 +72,23 @@ Return all applicable [reasons per candidate and evaluated revision](../hardware
 
 **Memory boundary.** [NVIDIA lists 141 GB for both SXM and NVL](https://www.nvidia.com/en-us/data-center/h200/#specifications). The [profile][profile] says `memory_per_gpu_gib: 141`; the [source schema][schema] requires a positive number when present but does not say nominal versus minimum. Janus GPU slices report `143771 Mi` per device = 140.401 GiB rounded for display. These are not free-memory measurements.
 
-| Interpretation under test | Expected result |
-|---|---|
-| Explicit minimum 141 GiB in comparable device capacity units | 144,384 MiB required; 143,771 MiB is 613 MiB short **per GPU**. `mismatch`, even if the other seven exceed the minimum. |
-| Confirmed nominal SKU descriptor, no separate capacity floor | Compare the independently established exact variant and nominal class. Retain the observed value; the numeric difference alone does not fail the SKU check. |
-| Meaning or comparability unresolved | `indeterminate` for that check. Do not round up, invent a tolerance, relabel GB as GiB or infer SXM from memory. |
+Treat the Playbooks value as nominal metadata. Do not compare it numerically with observed capacity to accept or reject a GPU. There is no GPU memory minimum in this contract. Match the actual variant independently; preserve observed memory and simulator assumptions for reporting and sizing.
 
-**Synthetic passing case K.** Assume the nominal interpretation is confirmed, both exact SXM sets and full peer matrices are proven, and a reviewed reference supplement establishes adapter X, eight RoCEv2 ports and the required features. Assume matching targets, complete group evidence, approved mapping, exclusive port access and all remaining execution checks pass. Apply the same exact selector to both roles. Replace composite requests and limits in each `main` with eight dedicated `nvidia.com/gpu` and **one** shared `nvidia.com/roce`, plus [NADs 1–8 mapped to rail0–rail7](r1-multus.md#persistent-janus-attachments--17-december-2026). Result: `compatible` for review, 16 GPUs, two shares, 16 attachments, 64 CPUs and 1,024 GiB requested. No guaranteed pair alignment or performance equivalence. [Live exit criteria](../phase-0-multi-node-manifests.md#phase-0-exit-criteria) remain separate.
+**Synthetic passing case K.** Assume both exact SXM sets and full peer matrices are proven, and a reviewed reference supplement establishes adapter X, eight RoCEv2 ports and the required features. Assume matching targets, complete group evidence, approved mapping, exclusive port access and all remaining execution checks pass. Apply the same exact selector to both roles. Replace composite requests and limits in each `main` with eight dedicated `nvidia.com/gpu` and **one** shared `nvidia.com/roce`, plus [NADs 1–8 mapped to rail0–rail7](r1-multus.md#persistent-janus-attachments--17-december-2026). Result: `compatible` for review, 16 GPUs, two shares, 16 attachments, 64 CPUs and 1,024 GiB requested. No guaranteed pair alignment or performance equivalence. [Live exit criteria](../phase-0-multi-node-manifests.md#phase-0-exit-criteria) remain separate.
 
 ### Change one condition at a time
 
 | Fixture | Expected result |
 |---|---|
-| K, synthetic reference 400 Gb/s per port; target 200 | Compatible with speed warning. Change adapter X to Y too: `mismatch`, `network_adapter`, retain warning. |
+| K, synthetic reference 400 Gb/s per port; target 200 | Compatible with speed warning. Change adapter X to Y too: `incompatible`, `network_adapter`, retain warning. |
 | K, one member uses MIG or H200 NVL | Reject mixed membership. A separate homogeneous NVL class still mismatches SXM. |
 | K, two valid nodes in isolated groups | Cannot combine; `insufficient_nodes` per group. Overlapping group selectors instead block both affected assignments. |
 | K, one of 128 paths fails; alternatively only 127 tested without declaration | Failure invalidates group; incomplete coverage alone is `indeterminate`. |
 | K, worker lacks one NAD or aggregate eight-VF allocation lacks port guarantees | `indeterminate`, `missing_binding` for worker; no partial artifact. |
-| K, target two 16-GPU nodes | `mismatch`, `gpus_per_node` and `target_exceeds_recipe`; size with ConfigIQ. |
+| K, four interchangeable eight-GPU nodes | Use two; unused nodes do not change the decision. |
+| K, two four-GPU nodes | `incompatible`: TP8 does not fit; offer ConfigIQ sizing. |
+| Eight H200s in two independent NVLink domains of four | Warn and block untested TP8 as `unsupported`. Only a matching Playbooks performance record for the actual split layout permits review. For sizing evaluate two separate TP4 replicas, one per domain, if each fits. |
+| K, extra NICs beyond the eight participating ports | Ignore unused ports; check the exact eight selected ports and their bindings. |
 | K, only one eligible node; alternatively two eligible nodes currently busy | First: `insufficient_nodes`. Second: structural match unchanged; no assurance of immediate deployment. |
 | Single-node aggregate with `none`, adequate local resources, unknown RDMA | Eligible without fabric or NAD. Independent replicas do not create an RDMA requirement. |
 | Same observations reordered; then replace a node under the same hostname | First retains revision. Second withholds affected selection pending reassessment and approval. |
@@ -98,11 +97,8 @@ Return all applicable [reasons per candidate and evaluated revision](../hardware
 
 | Decision needed | Recommendation and basis |
 |---|---|
-| Meaning of Playbooks GPU memory | Ask Playbooks maintainers to distinguish nominal SKU metadata from a hard per-device floor for the [pinned profile][profile]. Until confirmed, use the unresolved case above; never silently weaken a minimum. |
 | Incomplete reference NIC identity or layout | Require a versioned, source-backed supplement reviewed by the recipe owner and site administrator. Site approval alone cannot reconstruct missing reference facts. Keep the [Phase 0 substitution](../phase-0-multi-node-manifests.md#adapter-decision-table) explicit and scoped. |
 | Mixed or unknown speeds | Keep speed advisory. Report the slowest comparable participating link and affected count; disclose missing or disputed rates without claiming parity. Do not let a missing speed mask unknown link state or transport. [User journey](../distributed-inference-inventory.md#user-journey) |
-| Spare matching nodes outside the requested target | Count only the requested layout for surplus. A two-node request in a four-node interchangeable pool still uses two; explicitly targeting all four goes to sizing. The [contract](../hardware-inventory-contract.md#compatibility-results) leaves this distinction open. |
-| Several blockers or conflicts at once | Recommend `unsupported` before known `mismatch` before `indeterminate` for the summary, retaining every reason. Show a visible class summary and role-level detail at review. [Conflict visibility](../hardware-inventory-contract.md#source-authority-and-visible-conflicts) |
 
 [profile]: https://github.com/openshift-psap/inference-playbooks/blob/71f55b0b5dbc51fface35740fcde21e7924fdc2f/hardware-profiles/nvidia-h200-sxm-8x-nvlink-roce-r1.yaml
 [schema]: https://github.com/openshift-psap/inference-playbooks/blob/71f55b0b5dbc51fface35740fcde21e7924fdc2f/schema/hardware-profile.schema.json
