@@ -236,7 +236,7 @@ flowchart TD
     Shared --> Access["🔵 Next: restricted access qualification"]
     Shared --> Consumers["🔵 ConfigIQ plugin: Recipes and sizing"]
     Shared --> Chart["🟢 Helm lifecycle and consumer RBAC on Janus"]
-    Registry["🟡 GHCR adapter image workflow"] --> Chart
+    Registry["🟢 GHCR image: anonymous pull verified"] --> Chart
     Chart --> Install["🔵 Refresh Job and second-operator rehearsal"]
 ```
 
@@ -257,7 +257,7 @@ independently of the [original design phases](distributed-inference-inventory.md
 | Playbooks | 🟡 Local preview consumes adapter output | Complete [reference network metadata](https://github.com/openshift-psap/inference-playbooks/issues/298) and supply recipe content to ConfigIQ. |
 | ConfigIQ | 🟡 [Draft PR](https://github.com/redhat-performance/configiq/pull/396); plugin placement agreed | Add [Recipes](first-stage.md#11-recipes-in-configiq) to the left navigation and connect sizing to approved inventory. |
 | Installation | 🟢 [Janus Helm lifecycle](research/janus-helm.md) passed with synthetic state, including rollback and reinstall | Verify the optional refresh Job and repeat the [runbook](first-stage.md#12-janus-installation-rehearsal) with a second operator. |
-| Distribution | 🟡 [Public adapter repository and GHCR workflow](publishing.md) | Verify the published digest and package access before enabling refresh. |
+| Distribution | 🟢 [Public repository and verified GHCR image](publishing.md) | Use the verified digest for the optional Janus refresh Job. |
 | Dashboard | 🔵 Planned | Demonstrate caller-authorized submission and lifecycle handoff. |
 | Upstream adoption | 🔵 [RHAII contribution plan](research/rhaii-upstream-plan.md) | Prepare locally; explicit approval per PR before pushing. Track [adapter transfer review](transfer-review.md) separately. |
 

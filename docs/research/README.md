@@ -4,7 +4,7 @@
 
 ## Current handoff
 
-- **Distribution:** Repository visibility is public under `thameem-abbas`. The [adapter GHCR workflow](../publishing.md) uses repository-scoped publishing permissions. Check the digest and anonymous pull separately; repository visibility alone does not make container packages public. The RHAII fork is separate.
+- **Distribution:** The public `thameem-abbas` repository [published its first adapter image](../publishing.md) from `036a875`. GHCR denied the initial index push. The single-platform amd64 retry passed, including digest verification, anonymous pull and non-root CLI smoke testing. No RHAII changes were published.
 
 - **Live on Janus:** [Packaged RHAII collection](r5-janus-live.md#packaged-collector) passed on both H200 guests under `restricted-v2`. Replaying the saved snapshots reproduced the candidate YAML. Testing the [launcher Role](../../deploy/collector/role.yaml) with a dedicated identity remains open.
 - **Offline:** [GPU–NIC locality replay](r5-janus-live.md#offline-locality-replay) found 32 same-NUMA pairs but only eight shared-root pairs per VM. Physical ACS remains unknown. The discovered binding still needs exclusive port confirmation and approval.

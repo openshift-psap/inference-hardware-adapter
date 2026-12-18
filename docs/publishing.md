@@ -1,5 +1,22 @@
 # Publishing the adapter image
 
+## First verified image · 18 December 2026
+
+[Run 50319240318](https://github.com/thameem-abbas/inference-hardware-adapter/actions/runs/50319240318)
+published commit `036a8759f45f1e03d8956209a6c5e20e59952e0c`. An anonymous
+pull by digest, source and revision label checks, non-root CLI smoke test
+and Helm lint passed. Pin this value in your site file:
+
+```yaml
+refresh:
+  image: ghcr.io/thameem-abbas/inference-hardware-adapter@sha256:046b3c866fd8000f09bb147eea5b8fc6faa976aa03c553e74f55327a6f146a4a
+```
+
+The pin alone leaves refresh disabled. Follow the [Helm guide](../deploy/README.md)
+to enable the suspended template and scope project access.
+
+## Workflow
+
 The [GitHub Actions workflow](../.github/workflows/adapter-image.yml) builds
 the adapter CLI and `oc` for Linux amd64. The passive RHAII collector is a
 separate project with its own release process.
@@ -22,7 +39,7 @@ summary. Verify the image from a clean environment with no registry login:
 
 ```sh
 podman run --rm --pull=always \
-  ghcr.io/thameem-abbas/inference-hardware-adapter@sha256:<digest> \
+  "ghcr.io/thameem-abbas/inference-hardware-adapter@${DIGEST}" \
   shared --help
 ```
 
