@@ -8,7 +8,7 @@ No CRD or controller is required. Local file mode remains independent.
 |---|---|---|
 | `iha-inventory` | `inventory.yaml` · `HardwareInventory` | Publisher: private snapshots, last applied bindings, approval times, revisions and withheld status |
 | `iha-staged` | `bindings.yaml` · `HardwareBinding` | Administrator: desired bindings, including work in progress |
-| `iha-catalog` | `catalog.yaml` · `NodeTypeCatalog` | Publisher: only approved names, selectors and publication revision |
+| `iha-catalog` | `catalog.yaml` · `NodeTypeCatalog` | Publisher: approved names, selectors, optional infrastructure metadata and publication revision |
 
 **Refresh never reads or writes the staged document.** Even a half-finished
 or malformed draft cannot become active during a refresh. A previous approval
@@ -93,6 +93,46 @@ Python equivalent is `SharedInventory(Kubernetes(path), namespace)` with
 `catalog` reads only the public projection. `match` is an administrator
 operation: it rechecks the private decision and live evidence before
 screening a Playbooks catalog. A class match does not authorize deployment.
+
+## Optional infrastructure metadata
+
+Discovery reports `infrastructure` and private `infrastructureEvidence` on
+each candidate. By default, publication retains the original selector-only
+format and existing approvals. To opt in, add `infrastructure` to the
+corresponding `bindings[]` item alongside `classId` and `formFactor`:
+
+```yaml
+infrastructure:
+  provider: ibmcloud
+```
+
+Review and apply that edit. The provider must agree with discovery. An
+example of the resulting **catalog entry** for Janus is:
+
+```yaml
+name: h200-8-roce
+infrastructure:
+  provider: ibmcloud
+  instanceType: gx3d-160x1792x8h200
+  virtualization: virtual-machine
+nodeSelector:
+  nvidia.com/gpu.product: NVIDIA-H200
+  nvidia.com/gpu.count: "8"
+  node.kubernetes.io/instance-type: gx3d-160x1792x8h200
+```
+
+`instanceType` comes from the existing selector when present. `guest` and
+`physical-host` snapshots supply `virtual-machine` and `physical-host`,
+respectively. Missing values are omitted. Node provider schemes and the
+optional OpenShift platform are normalized to `ibmcloud`, `aws`, `azure`,
+`gcp`, `openstack`, `vsphere` or `baremetal`. The adapter does not guess
+the provider from the SKU. Unknown or conflicting providers prevent only
+the opted-in mapping from being published. If the provider later changes,
+refresh withholds the mapping for review.
+
+Upgrade the publisher, refresh image and strict readers before opting in.
+Alpha 2 rejects unknown fields. No additional labels or scheduling rules
+are introduced, and a cloud difference alone never rejects a recipe.
 
 ## What happens on refresh?
 

@@ -58,7 +58,7 @@ Use `apiVersion` and `kind` for every document. Profile references resolve by na
 | `NetworkProfile` | Reusable network capabilities: adapter, transport, port count, link speed and required RDMA features. An explicit `none` profile means no RDMA requirement, not unknown networking. |
 | `FabricGroup` | Administrative reachability domain: selector, resolved node UIDs, participating ports, transport and connectivity evidence. |
 | `DeploymentProfile` | Compose hardware and network profile references, a fabric group for distributed RDMA, and approved resource bindings per role. `spec.nodeType` identifies the catalog entry. |
-| `NodeTypeCatalog` | Sanitized class names and nonempty selectors visible to consumers. Keep publication revision in catalog metadata. |
+| `NodeTypeCatalog` | Sanitized class names and nonempty selectors visible to consumers. Optional reviewed infrastructure context. Keep publication revision in catalog metadata. |
 | `CompatibilityResult` | Class, evaluated revision, decision, reasons, warnings and visible conflicts. |
 | `ManifestAdaptationRequest` | Pinned platform artifact or supported evaluated configuration, target class, expected profile revision and allowed site inputs. Separate from the intent-only sizing handoff. |
 | `ManifestAdaptationResult` | Compatibility result and input revisions; on success also the exact adapted manifest, digest and field-level diff. No deployable object on a blocking result. |
@@ -84,6 +84,16 @@ One `h200-8` hardware profile can pair with `roce-8x200g`, `ib-8x400g` or `none`
 ```
 
 Names are opaque, unique catalog keys. Never parse GPU counts, transport or NIC requests out of a name. One entry selects one homogeneous pool. All selector terms are ANDed and copied to every participating pod. For Phase 0 a trusted existing selector such as `node.kubernetes.io/instance-type` is sufficient only when it identifies exactly that pool. No new labels are required for static fixtures. An empty catalog means no eligible types; lookup failure is a separate error. Never render an empty selector.
+
+### Infrastructure context
+
+`infrastructure.provider` qualifies the instance type for reference lookups.
+Use `(provider, instanceType)` together, never a SKU alone. Keep this separate
+from allocation providers, hardware identity, recipe compatibility and
+placement. The selector remains authoritative; `virtualization` describes
+the snapshot scope, not a conclusion inferred from a cloud name. No raw
+provider ID, zone, account or instance identifier belongs in the catalog.
+See [opt-in publication](shared-inventory.md#optional-infrastructure-metadata).
 
 ### Deployment profile · adapter only
 

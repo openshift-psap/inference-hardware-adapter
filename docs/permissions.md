@@ -35,6 +35,11 @@ Secrets, `pods/exec`, Jobs, Node writes, SCC administration or impersonation.
 
 ### Shared inventory
 
+Class discovery optionally reads `config.openshift.io/v1` `infrastructures`
+**get** on the named `cluster` object. When unavailable, the existing Node
+list can establish the infrastructure provider from consistent `spec.providerID`
+schemes. No extra permission is needed by a catalog consumer.
+
 For RHOAI recipe matching, the optional [release-reader example](../examples/rbac/rhoai-reviewer.yaml)
 grants only cluster-wide `list` on DataScienceClusters to `iha-reviewer`
 in `inference-hardware`. This reveals whole objects, not only version fields.

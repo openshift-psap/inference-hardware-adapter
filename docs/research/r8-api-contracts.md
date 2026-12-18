@@ -253,7 +253,9 @@ through `p7` / `-8` / `rail7`. One share is a site decision, not a default.
 
 ## 6. NodeTypeCatalog — minimal projection
 
-Root `metadata:{revision:Hash},nodeTypes:[{name:Slug,nodeSelector:Selector}]`.
+Root `metadata:{revision:Hash},nodeTypes:[{name:Slug,nodeSelector:Selector,infrastructure?:{provider:Slug,instanceType?:S,virtualization?:virtual-machine|physical-host}}]`.
+The [infrastructure extension](../shared-inventory.md#optional-infrastructure-metadata)
+is opt-in and informational. Only `name` and `nodeSelector` are required.
 Unique names. No entry annotations, profile refs, device counts, availability,
 evidence, reasons or bindings. An authorized successful empty list means no
 published classes. A failed lookup is not an empty list.

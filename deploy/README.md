@@ -8,8 +8,8 @@ GPU allocation or RHAII installation is required by this chart.
 
 | Version | Meaning |
 |---|---|
-| Chart `0.1.0-alpha.2` | Helm SemVer. Bump for any change to templates, packaged manifests, defaults or the values contract. Never replace an existing release artifact. |
-| App `0.1.0a2` | Python project version from `pyproject.toml`. This is metadata, not the image pull reference. |
+| Chart `0.1.0-alpha.3` | Helm SemVer. Bump for any change to templates, packaged manifests, defaults or the values contract. Never replace an existing release artifact. |
+| App `0.1.0a3` | Python project version from `pyproject.toml`. This is metadata, not the image pull reference. |
 | Image digest | Pin each executable independently. Rebuilds and mirror changes are explicit values, not mutable tags. |
 | `hardware.inference.openshift.io/v1alpha1` | Stored document schema. A chart upgrade does not migrate documents. Check reader compatibility before upgrading or rolling back. |
 
@@ -19,7 +19,7 @@ Package from the repository root. Keep your site values and private files
 ```sh
 helm lint --strict deploy
 helm package deploy --destination dist
-CHART=dist/inference-hardware-adapter-0.1.0-alpha.2.tgz
+CHART=dist/inference-hardware-adapter-0.1.0-alpha.3.tgz
 helm show chart "$CHART"
 ```
 
@@ -108,6 +108,10 @@ helm rollback iha "$PREVIOUS_RELEASE_REVISION" -n "$NS" --wait
 
 The rollback argument is the numeric Helm release revision, not a chart
 version or inventory digest. Recheck the catalog and review after a change.
+Alpha 3 supports optional `infrastructure.provider` in staged bindings.
+Upgrade the CLI, refresh image and strict catalog readers before opting in.
+Before rolling back to alpha 2, remove that metadata from staging and
+review and apply the change with alpha 3 so older readers can load the documents.
 Helm rollback changes packaged resources, not hardware approvals. To roll
 back a binding, stage the earlier settings and review against current facts.
 `helm uninstall iha -n "$NS"` retains the three live ConfigMaps; protect

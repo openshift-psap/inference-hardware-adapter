@@ -6,6 +6,7 @@ import re
 from .core import digest
 from .discovery import GPU, INSTANCE, PRODUCT
 from .documents import VERSION
+from .infrastructure import cluster_provider, describe_infrastructure, node_provider
 from .inventory import InventoryError, list_objects, node_facts, shared_pools
 from .offers import SLICES, STATES, composite_offer, composite_pools, sriov_offer
 from .snapshots import _domains, index_snapshots
@@ -152,6 +153,8 @@ def _discover_classes(reader, snapshots, *, retain_retired=False):
     if len(identities) != len(nodes) or (retired and not retain_retired):
         raise InventoryError("snapshot_membership_changed")
     providers = _providers(reader)
+    platform = cluster_provider(reader)
+    provider_ids = {n["metadata"]["uid"]: node_provider(n) for n in nodes}
     pools, states, pairs, errors = providers
     groups = defaultdict(list)
     skipped = Counter()
@@ -217,6 +220,9 @@ def _discover_classes(reader, snapshots, *, retain_retired=False):
             issues.add("selector_not_exclusive")
         if not all(m["ready"] for m in members):
             issues.add("member_not_ready")
+        infrastructure, evidence = describe_infrastructure(
+            platform, {provider_ids[m["uid"]] for m in members}, shape
+        )
         classes.append(
             dict(
                 classId=signature,
@@ -225,6 +231,8 @@ def _discover_classes(reader, snapshots, *, retain_retired=False):
                 readyNodes=sum(m["ready"] for m in members),
                 selector=selector,
                 hardware=shape,
+                infrastructure=infrastructure,
+                infrastructureEvidence=evidence,
                 allocations=offers,
                 nodeFloor={
                     key: min(m[key] for m in members)

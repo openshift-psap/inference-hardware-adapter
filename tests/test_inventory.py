@@ -21,6 +21,7 @@ from inference_hardware_adapter.core import digest
 import yaml
 from inference_hardware_adapter.offers import PAIR, SLICES, STATES
 from inference_hardware_adapter.platforms import DSC_GROUP
+from inference_hardware_adapter.infrastructure import CLUSTER_INFRA
 from inference_hardware_adapter.discovery import Selection, discover
 from inference_hardware_adapter.inventory import InventoryError, Kubernetes, report_summary
 
@@ -70,12 +71,17 @@ class Reader:
             for i, p in enumerate(profile["site"]["network"]["ports"])
         ]
         self.version = "41"
+        self.platform = None
         self.release = "3.6.0"
         self.pools = [{"resourcePrefix": "nvidia.com", "resourceName": "roce", "rdmaHcaMax": 8}]
 
     def get(self, path):
         self.calls.append(path)
         url = urlsplit(path)
+        if url.path == CLUSTER_INFRA:
+            if self.platform is None:
+                raise InventoryError("forbidden")
+            return {"status": {"platformStatus": {"type": self.platform}}}
         if url.path == DSC_GROUP:
             if self.release == "forbidden":
                 raise InventoryError("forbidden")
@@ -1072,6 +1078,60 @@ def shared_cluster(class_inputs, monkeypatch):
         obj["metadata"]["resourceVersion"] = str(int(obj["metadata"]["resourceVersion"]) + 1)
 
     return SharedInventory(reader, "test"), rows, objects, edit, calls
+
+
+def test_infrastructure_is_advisory_until_staged(shared_cluster):
+    service, rows, _, edit, _ = shared_cluster
+    reader = service.reader
+    for n in reader.nodes:
+        n["metadata"]["labels"]["node.kubernetes.io/instance-type"] = "sku-8"
+    (original,) = service.refresh(rows)["classes"]
+    assert original["infrastructure"] is None
+    binding = dict(name="pool-a", classId=original["classId"], formFactor="SXM")
+    edit([binding])
+    service.apply(service.review()["revision"])
+    previous = service.catalog()
+    for n in reader.nodes:
+        n["spec"] = {"providerID": "ibm://private-region/private-vm"}
+    (observed,) = service.refresh()["classes"]
+    assert observed["infrastructureEvidence"]["platformLookup"] == "forbidden"
+    assert observed["infrastructure"] == dict(
+        provider="ibmcloud", instanceType="sku-8", virtualization="virtual-machine"
+    )
+    assert observed["revision"] == original["revision"]
+    assert service.catalog() == previous
+    reader.platform = "IBMCloud"
+    edit([dict(binding, infrastructure={"provider": "ibmcloud"})])
+    review = service.review()
+    assert len(review["classes"][0]["infrastructureEvidence"]["sources"]) == 2
+    assert review["changes"][0]["action"] == "edit"
+    service.apply(review["revision"])
+    published = service.catalog()
+    assert published["nodeTypes"] == [
+        dict(
+            name="pool-a",
+            nodeSelector=original["selector"],
+            infrastructure=observed["infrastructure"],
+        )
+    ]
+    assert "private-" not in json.dumps([review, published])
+    assert published["metadata"] != previous["metadata"]
+    assert service.match(matching_catalog())["withheld"] == []
+    reader.nodes[0]["spec"]["providerID"] = "aws:///private-zone/private-vm"
+    assert service.review()["classes"][0]["infrastructureEvidence"]["status"] == "conflict"
+    assert service.refresh()["withheld"] == ["pool-a"]
+    assert service.catalog()["nodeTypes"] == []
+
+
+def test_platform_fallback_and_untrusted_schemes(class_inputs):
+    reader, rows, _, _ = class_inputs
+    reader.platform = "AWS"
+    (candidate,) = discover_classes(reader, rows)["classes"]
+    assert candidate["infrastructure"]["provider"] == "aws"
+    reader.nodes[0]["spec"] = {"providerID": "private-company://private-identifier"}
+    (candidate,) = discover_classes(reader, rows)["classes"]
+    assert candidate["infrastructure"] is None
+    assert "private-" not in json.dumps(candidate)
 
 
 def test_shared_stage_is_not_overwritten_or_published_by_refresh(shared_cluster):

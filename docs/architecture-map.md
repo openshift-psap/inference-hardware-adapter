@@ -35,6 +35,8 @@ flowchart TB
     end
     K --> D["🟢 Adapter discovery"]
     K --> Classes["🟢 Recipe-independent class candidates"]
+    K --> Infra["🟢 Infrastructure provider + instance type"]
+    Infra -->|Optional metadata only| Classes
     R -->|Saved snapshots| Classes
     Classes --> ClassAPI["🟢 Python, CLI and GET /v1/classes"]
     ClassAPI -.-> AdminUI["🔵 Administrator UI"]
@@ -256,6 +258,7 @@ independently of the [original design phases](distributed-inference-inventory.md
 | GPUDirect and active tests | 🟢 [Scoped transfer import](discovery.md#gpu-buffer-validation) verified on Janus | Keep partial evidence scoped; define required paths for future hardware classes. |
 | Fabric and allocation | 🟡 Whole-node shared RoCE validated; composite recipe input supported | Qualify per-port SR-IOV and `composite.dra.io/gpu-nic-pair` target bindings. Other DRA configurations, Topograph and placement optimization are deferred. |
 | Hardware classes and approvals | 🟢 [Local hardware approval](classes.md#local-hardware-approval), separate from recipe-binding approval | Keep local decisions separate from shared publication. |
+| Infrastructure context | 🟡 [Provider-qualified SKU](shared-inventory.md#optional-infrastructure-metadata) detected on Janus by operator and reviewer | Opt-in publication tested offline. Upgrade strict readers and refresh image before enabling. |
 | Shared inventory | 🟢 [Janus shared publication](research/janus-helm.md#alpha-2-publication) and consumer read verified before and after refresh | Connect project binding resolution to recipe review. |
 | Catalog matching | 🟢 [Reviewer and operator agree](research/janus-helm.md#alpha-2-publication): 19 entries, three 3.6 suggestions plus one older 3.5 suggestion with a warning | [Cross-version RHOAI manifest adaptation is deferred](research/README.md#deferred-items) pending qualification of each version pair, starting with 3.5 → 3.6. |
 | Administrator UI | 🟡 [Read-only class API](classes.md#class-review-api) displays current decisions and blockers | Future UI decisions should call the same Python services as the CLI. |

@@ -15,6 +15,7 @@ from .class_review import class_blockers
 from .core import SHARED_NIC_ADVISORY, Findings, digest
 from .documents import VERSION, Label, Network, Record, Resource, Slug, load_yaml, qualified_name
 from .inventory import InventoryError, inspect_network_nads, pci_address
+from .infrastructure import Infrastructure, Provider
 
 Pin = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 INVENTORY = ("iha-inventory", "inventory.yaml")
@@ -35,6 +36,7 @@ class SharedNetwork(Record):
 class Binding(Record):
     classId: Pin
     formFactor: str = Field(pattern=r"^(SXM[0-9]*|PCIE)$")
+    infrastructure: Provider | None = None
     sharedRoce: SharedNetwork | None = None
 
 
@@ -74,11 +76,16 @@ class Inventory(Record):
 class NodeType(Record):
     name: Slug
     nodeSelector: dict[str, Label] = Field(min_length=1)
+    infrastructure: Infrastructure | None = None
 
     @model_validator(mode="after")
     def validate_keys(self):
         for key in self.nodeSelector:
             qualified_name(key)
+        if self.infrastructure and self.infrastructure.instanceType != self.nodeSelector.get(
+            "node.kubernetes.io/instance-type"
+        ):
+            raise ValueError("Catalog instance type differs from selector")
         return self
 
 
@@ -223,8 +230,17 @@ def _evaluate(reader, bindings, inventory):
                     )
                 except (InventoryError, ValueError, KeyError, TypeError, AttributeError):
                     issues.add("attachment_lookup_failed")
+        # Preserve pre-existing hardware-only approvals and selector-only catalogs.
+        binding_data = b.model_dump(exclude={"infrastructure"})
+        if b.infrastructure:
+            detected = candidate and candidate.get("infrastructure")
+            if not detected:
+                issues.add("unverified_infrastructure_provider")
+            elif detected["provider"] != b.infrastructure.provider:
+                issues.add("infrastructure_provider_mismatch")
+            binding_data["infrastructure"] = b.infrastructure.model_dump()
         revision = digest(
-            [name, b.model_dump(), candidate and candidate["revision"], pins, sorted(issues)]
+            [name, binding_data, candidate and candidate["revision"], pins, sorted(issues)]
         )
         rows[name] = dict(revision=revision, blockers=sorted(issues))
         if b.sharedRoce and not b.sharedRoce.exclusivePorts and not issues:
@@ -250,6 +266,14 @@ def _change(before, after, row):
     if before.revision != row["revision"]:
         return "revalidate"
     return "unchanged"
+
+
+def _node_type(name, binding, candidate):
+    return NodeType(
+        name=name,
+        nodeSelector=candidate["selector"],
+        infrastructure=candidate["infrastructure"] if binding.infrastructure else None,
+    )
 
 
 def _publication(entries, applied):
@@ -283,7 +307,8 @@ class SharedInventory:
             ):
                 continue
             candidate = classes[saved.binding.classId]
-            if candidate["selector"] != entry["nodeSelector"]:
+            expected = _node_type(name, saved.binding, candidate)
+            if expected.model_dump(exclude_none=True) != entry:
                 continue
             current.append(
                 dict(
@@ -340,7 +365,7 @@ class SharedInventory:
 
     def _publish(self, catalog_obj, obj, inventory, classes):
         entries = [
-            NodeType(name=name, nodeSelector=classes[d.binding.classId]["selector"])
+            _node_type(name, d.binding, classes[d.binding.classId])
             for name, d in sorted(inventory.applied.items())
             if d.active
         ]

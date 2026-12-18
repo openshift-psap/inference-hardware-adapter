@@ -4,6 +4,8 @@
 
 ## Current handoff
 
+- **Infrastructure context:** [Optional `infrastructure.provider`](../shared-inventory.md#optional-infrastructure-metadata) qualifies the instance type for future reference mappings. A read-only Janus preview detected `ibmcloud` from both OpenShift and Node evidence; the restricted reviewer agreed from Node schemes alone. Both reported the existing binding unchanged. Opt-in catalog publication passed fixtures only; the live alpha 2 catalog remains selector-only.
+
 - **Distribution:** [Janus alpha 2](janus-helm.md#alpha-2-publication) uses adapter `6c0a2c7` and the [public RHAII collector](../publishing.md#passive-collector) pinned to fork commit `d25cead`.
 
 - **Live on Janus:** The [restricted launcher](../../deploy/collector/role.yaml) collected fresh snapshots on both H200 guests without exec. Temporary launcher resources were removed. The administrator approved `h200-8-roce` in shared inventory. The restricted consumer saw the same catalog revision after the manual CPU refresh. CronJob suspended.
