@@ -35,6 +35,13 @@ Secrets, `pods/exec`, Jobs, Node writes, SCC administration or impersonation.
 
 ### Shared inventory
 
+For RHOAI recipe matching, the optional [release-reader example](../examples/rbac/rhoai-reviewer.yaml)
+grants only cluster-wide `list` on DataScienceClusters to `iha-reviewer`
+in `inference-hardware`. This reveals whole objects, not only version fields.
+API group discovery was already permitted on Janus. Adjust the subject and
+binding name before using this example elsewhere. This grant is separate from
+Helm and is not needed by the refresh, editor or catalog reader identities.
+
 For [Helm installation](../deploy/README.md), the installer manages Helm
 release storage (Secrets by default), namespace creation if requested,
 Roles, optional RoleBindings and hook ServiceAccount, Role, RoleBinding and

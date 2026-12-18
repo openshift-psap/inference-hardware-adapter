@@ -35,7 +35,7 @@ host networking, collector runs or active tests.
 
 On 18 December 2026, installed release `iha` revision 1 in the new
 `inference-hardware` namespace from clean public commit `316f939`, chart
-`0.1.0-alpha.1`. This installation remains deployed. Bootstrap and the
+`0.1.0-alpha.1`. This installation was later upgraded in place. Bootstrap and the
 manually launched refresh ran on CPU-only workers. The CronJob remains
 suspended. The refresh used the public adapter image at
 `sha256:c8d9d733bd5d22b38d5c33076d07b264206e44e81692879f5b113c968b2fe5c4`
@@ -69,3 +69,46 @@ relies on full dedicated GPU allocation to exclude competing GPU replicas.
 This was a read-only comparison, not a publication, new hardware capture
 or proof of NIC availability. Upgrade the pinned refresh image alongside
 the CLI before applying a proposal under the new policy.
+
+## Alpha 2 publication
+
+**18 December 2026 · Live, passive only.** Release `iha` in
+`inference-hardware` is at revision 2, chart `0.1.0-alpha.2`, app `0.1.0a2`,
+[adapter commit `6c0a2c7`](../publishing.md#janus-alpha-2--18-december-2026).
+The upgrade preserved all three inventory ConfigMap UIDs and data. No
+serving workload, active network validation or GPU-buffer test was launched.
+
+1. **Collect.** The restricted launcher used the [published fork](../publishing.md#passive-collector)
+   on both H200 guests. It could create/get/delete collector pods and read
+   logs but not exec, list pods, patch nodes, access private inventory or
+   create pods in the inventory namespace. Temporary collection pods,
+   namespace and launcher grants were removed. The earlier private image
+   and new public image produced identical GPU, port, stack, NUMA and issue
+   records. Each guest showed 8 H200s, one NVLink domain, 56 directed NV18
+   links and 8 active 200 Gb/s Ethernet RDMA ports. Isolated networking still
+   hid the host netdevice aliases. No physical-host inference follows.
+2. **Review.** The reviewer imported both fresh snapshots. No provider
+   failed. All eight composite endpoint pairs per node matched the observed
+   PCI identities; this was not a composite allocation test. The pending
+   mapping had zero blockers and the `external_nic_coordination` advisory.
+3. **Apply.** The administrator explicitly confirmed SXM, the whole-node
+   mapping, one shared RDMA unit per pod, eight project NADs and the prior
+   reachability evidence. The reviewer applied that exact digest. A
+   restricted consumer read `h200-8-roce` and its selector. This is a
+   shared publication, not local class approval or a workload reservation.
+4. **Refresh.** A manual Job from the suspended template ran under
+   `restricted-v2` on a CPU worker using the published alpha 2 digest.
+   It retained the approved class, the catalog revision and the byte-exact
+   draft. Repeat review returned `unchanged`. Automatic refresh stays off.
+5. **Match.** The reviewer initially received `platform_unverified` because
+   DataScienceCluster listing was denied. The [reviewer-only grant](../../examples/rbac/rhoai-reviewer.yaml)
+   resolved this. Reviewer and operator reports matched exactly. The
+   reviewer cannot patch DataScienceClusters; editor, consumer and refresh
+   identities still cannot list them.
+
+For the 19-entry Playbooks export at `677ce00`, the shared matcher returned
+three compatible RHOAI 3.6 entries, one older 3.5 suggestion with a warning,
+three indeterminate and twelve unsupported. Distributed screening still
+requires a recipe-specific binding and complete reference network metadata.
+The earlier launcher and reviewer checks used service account impersonation;
+a second human operator rehearsal remains open.

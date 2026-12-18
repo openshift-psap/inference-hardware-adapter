@@ -1,11 +1,22 @@
 # Publishing the adapter image
 
+## Janus alpha 2 · 18 December 2026
+
+[Run 50346940201](https://github.com/thameem-abbas/inference-hardware-adapter/actions/runs/50346940201)
+published `6c0a2c7` (adapter `0.1.0a2`, chart `0.1.0-alpha.2`). The
+[Janus upgrade](research/janus-helm.md#alpha-2-publication) used this pin:
+
+```yaml
+refresh:
+  image: ghcr.io/thameem-abbas/inference-hardware-adapter@sha256:14c752f419257a33e6e4246ef6d35bdfd033024b65fabd2b29bcf5abecea4f2a
+```
+
 ## First verified image · 18 December 2026
 
 [Run 50319240318](https://github.com/thameem-abbas/inference-hardware-adapter/actions/runs/50319240318)
 published commit `036a8759f45f1e03d8956209a6c5e20e59952e0c`. An anonymous
 pull by digest, source and revision label checks, non-root CLI smoke test
-and Helm lint passed. Pin this value in your site file:
+and Helm lint passed. Historical pin (predates the whole-node policy):
 
 ```yaml
 refresh:
@@ -28,8 +39,9 @@ ghcr.io/thameem-abbas/rhaii-inventory@sha256:d9188e6107aa191180d098d40298a6be644
 
 [Fork run 50320732761](https://github.com/thameem-abbas/rhaii-cluster-validation/actions/runs/50320732761)
 published the image. Anonymous pull, revision labels, non-root execution
-and snapshot decoding were verified on a CPU host. The earlier Janus
-results used a private preview build. For a future version, verify a
+and snapshot decoding were verified on a CPU host. The public digest also
+passed passive collection on both Janus GPU guests with a restricted
+launcher. For a future version, verify a
 new image and change the digest and source revision together in
 [`collector.py`](../src/inference_hardware_adapter/collector.py).
 Refresh the snapshot set and review affected bindings after changing pins.

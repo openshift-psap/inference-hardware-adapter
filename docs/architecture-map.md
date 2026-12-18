@@ -5,9 +5,9 @@ nodes and allocation offers before recipe selection. Janus yielded one
 two-node H200 candidate. [Catalog matching](classes.md#catalog-wide-matching)
 is available in Python, the CLI and the local API.
 **First-release storage: [versioned ConfigMaps](shared-inventory.md).**
-The [clean Janus installation](research/janus-helm.md#clean-administrator-install)
-and CPU-only refresh passed. The updated whole-node policy passed read-only
-review. Next: align the installed refresh image and CLI before publication.
+The [Janus alpha 2 upgrade](research/janus-helm.md#alpha-2-publication)
+published `h200-8-roce` after fresh passive collection and administrator
+approval. Next: resolve approved shared mappings during recipe review.
 See the [first-stage plan](first-stage.md).
 Bare-metal testing is deferred until the owner confirms test access. See the
 [current working notes](research/README.md#current-handoff) for evidence and limitations.
@@ -42,7 +42,7 @@ flowchart TB
     Classes -->|CLI or Python| ClassReview
     ClassReview -->|Decision status| ClassAPI
     ClassReview --> MatchCatalog["🟢 Catalog-wide hardware screening"]
-    Classes --> Shared["🟡 Shared inventory live<br/>Publication pending review"]
+    Classes --> Shared["🟢 Shared inventory<br/>Janus class published"]
     Shared --> MatchCatalog
     Shared -.-> CI
     PB --> MatchCatalog
@@ -120,7 +120,7 @@ produced byte-identical candidate YAML. See [packaged collection](discovery.md#p
 
 | Capability | Current evidence | Remaining question |
 |---|---|---|
-| 🟢 [Class discovery](classes.md) | [Janus](research/r5-janus-live.md#recipe-independent-class-discovery): eight composite endpoint matches per member, no extra GPUs counted | Janus remains unreviewed. SR-IOV capacity was tested with fixtures only. |
+| 🟢 [Class discovery](classes.md) | [Janus](research/r5-janus-live.md#recipe-independent-class-discovery): eight composite endpoint matches per member, no extra GPUs counted | Composite allocation remains unqualified. SR-IOV capacity was tested with fixtures only. |
 | 🟢 GPU and CPU topology | Per VM: 8 H200s, 56 directed NV18 links, one domain of 8, two NUMA domains | Compare against physical topology and split-domain hardware. |
 | 🟢 RoCE discovery | 8 active Ethernet RDMA ports per VM; PCI-based NAD mapping works without host interface names | Interface-name bindings need additional visibility. |
 | 🟡 Link speed | 400 Gb/s advertised, 200 Gb/s guest-reported, [386.11 Gb/s measured on one path](research/r5-janus-live.md#follow-up-single-port-bandwidth-measured) | [Why the VF reports 200](research/janus-vf-speed-discrepancy.md) remains unresolved. No extrapolation to other ports. |
@@ -128,9 +128,9 @@ produced byte-identical candidate YAML. See [packaged collection](discovery.md#p
 | 🟡 GPUDirect | [Four GPU-buffer passes](research/r5-janus-live.md#gpu-buffer-validation): peer memory and DMA-BUF in both directions | Tested paths passed; both pool-wide assessments remain **unknown**. Physical ACS is hidden. |
 | 🟡 Fabric and ownership | [128 directed paths passed](research/r1-multus.md) in a separate test | Confirm all-to-all reachability and explicit RDMA units. Site operators coordinate unrelated NIC users. |
 
-The current Janus discovery candidate is **not approved**. The new reviewer
-reports no blockers and one NIC coordination advisory on the staged mapping.
-The installed `316f939` refresh image still uses the previous policy.
+The shared Janus class is **approved and published**. The administrator
+confirmed the form factor and allocation policy. Other NIC consumers remain
+a site responsibility. Publication does not authorize a serving workload.
 
 ### Shared inventory and admin edits
 
@@ -159,8 +159,8 @@ flowchart TD
 
 Helm upgrades and rollbacks manage the installation, not the three live
 documents. Refresh never writes the draft or applies edits. [Manual remapping](shared-inventory.md#tracked-follow-up-hardware-replacement)
-is required after a class identity change. Standard GPU and uniform whole-node
-shared RoCE are covered by offline tests; live publication remains unverified.
+is required after a class identity change. Live whole-node shared RoCE
+publication survived an on-cluster refresh without changing the draft.
 
 ## 3. Compatibility and adaptation
 
@@ -236,7 +236,7 @@ flowchart TD
     Evidence --> Classes["🟢 Recipe-independent class discovery"]
     Classes --> Review["🟢 Local class approval and revocation"]
     Review --> Match["🟢 Catalog-wide hardware screening"]
-    Match --> Shared["🟡 Janus draft reviewed, not applied"]
+    Match --> Shared["🟢 Janus class published and refreshed"]
     Shared --> Access["🟢 Editor, reviewer, consumer and refresh RBAC checks"]
     Shared --> Consumers["🔵 ConfigIQ plugin: Recipes and sizing"]
     Shared --> Chart["🟢 Helm lifecycle and consumer RBAC on Janus"]
@@ -252,17 +252,17 @@ independently of the [original design phases](distributed-inference-inventory.md
 |---|---|---|
 | Phase 0 inference | 🟢 Janus passed | Retain the [reference manifest and diff](../fixtures/kimi-k3/rhoai-3.6/README.md). |
 | Core adapter | 🟢 Python, CLI, local API, compatibility and rendering | Extend [fixture coverage](../fixtures/glm-5.3-flash/rhoai-3.6/README.md) as new hardware is qualified. |
-| RHAII collector | 🟢 [Fork build d25cead](publishing.md#passive-collector) pinned and CPU-tested; earlier preview tested on VMs | Test the public digest with the [launcher Role](../deploy/collector/role.yaml) after the benchmark. Bare-metal comparison awaits owner access. |
+| RHAII collector | 🟢 [Fork build d25cead](publishing.md#passive-collector) on both Janus VMs using a restricted launcher | Bare-metal comparison awaits owner access. |
 | GPUDirect and active tests | 🟢 [Scoped transfer import](discovery.md#gpu-buffer-validation) verified on Janus | Keep partial evidence scoped; define required paths for future hardware classes. |
 | Fabric and allocation | 🟡 Whole-node shared RoCE validated; composite recipe input supported | Qualify per-port SR-IOV and `composite.dra.io/gpu-nic-pair` target bindings. Other DRA configurations, Topograph and placement optimization are deferred. |
 | Hardware classes and approvals | 🟢 [Local hardware approval](classes.md#local-hardware-approval), separate from recipe-binding approval | Keep local decisions separate from shared publication. |
-| Shared inventory | 🟡 [Janus review](research/janus-helm.md#whole-node-policy-review) passed with one advisory | Align CLI and refresh policy, then review the form factor and binding before publishing. |
-| Catalog matching | 🟢 [Janus screening](research/r5-janus-live.md#catalog-screening): 19 entries, three 3.6 suggestions plus one older 3.5 suggestion with a warning | [Cross-version RHOAI manifest adaptation is deferred](research/README.md#deferred-items) pending qualification of each version pair, starting with 3.5 → 3.6. |
+| Shared inventory | 🟢 [Janus shared publication](research/janus-helm.md#alpha-2-publication) and consumer read verified before and after refresh | Connect project binding resolution to recipe review. |
+| Catalog matching | 🟢 [Reviewer and operator agree](research/janus-helm.md#alpha-2-publication): 19 entries, three 3.6 suggestions plus one older 3.5 suggestion with a warning | [Cross-version RHOAI manifest adaptation is deferred](research/README.md#deferred-items) pending qualification of each version pair, starting with 3.5 → 3.6. |
 | Administrator UI | 🟡 [Read-only class API](classes.md#class-review-api) displays current decisions and blockers | Future UI decisions should call the same Python services as the CLI. |
 | Playbooks | 🟡 Local preview consumes adapter output | Complete [reference network metadata](https://github.com/openshift-psap/inference-playbooks/issues/298) and supply recipe content to ConfigIQ. |
 | ConfigIQ | 🟡 [Draft PR](https://github.com/redhat-performance/configiq/pull/396); plugin placement agreed | Add [Recipes](first-stage.md#11-recipes-in-configiq) to the left navigation and connect sizing to approved inventory. |
 | Installation | 🟢 [Janus Helm install](research/janus-helm.md#clean-administrator-install) and manual refresh passed | Repeat the [runbook](first-stage.md#12-janus-installation-rehearsal) with a second operator. |
-| Distribution | 🟢 [Public repository and verified GHCR image](publishing.md) | Janus refresh used the pinned image from `316f939`. |
+| Distribution | 🟢 [Public repository and verified GHCR image](publishing.md) | Janus refresh used the pinned image from `6c0a2c7`. |
 | Dashboard | 🔵 Planned | Demonstrate caller-authorized submission and lifecycle handoff. |
 | Upstream adoption | 🔵 [RHAII contribution plan](research/rhaii-upstream-plan.md) | Prepare locally; explicit approval per PR before pushing. Track [adapter transfer review](transfer-review.md) separately. |
 
