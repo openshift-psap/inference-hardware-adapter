@@ -133,6 +133,20 @@ visibility is sensitive even under this SCC. Protect pod logs, any log
 forwarding destination and the local snapshots. Build permissions are separate
 and documented in the RHAII fork under `deploy/inventory/README.md`.
 
+### Composite preparation test
+
+The [live one-pair check](research/janus-composite.md) used cluster-wide
+Node, Pod, ResourceSlice and ResourceClaim reads for idle checks and identity
+matching. It inspected DeviceClasses, the MutatingWebhookConfiguration
+and composite driver Deployment, DaemonSet and ConfigMaps separately.
+In the test project the operator needed Pod create/get/list/watch/delete,
+`pods/exec` create (client-dependent get), events list, and ResourceClaimTemplate
+get/list/delete to verify and clean up the generated template. The installed
+webhook and drivers managed claims. Host baseline checks used operator-pod
+exec in the GPU and network driver namespaces. These diagnostic permissions
+are separate from normal adapter and consumer RBAC. The test Pod used no
+API token.
+
 ### Separate active Janus GPU-buffer test
 
 The lab launcher used core `nodes` **get/list**, cluster-wide `pods`
