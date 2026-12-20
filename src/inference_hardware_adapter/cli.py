@@ -18,12 +18,47 @@ from .playbooks import build_reviews
 from .shared import SharedInventory
 
 
+class _ManifestDumper(yaml.SafeDumper):
+    def represent_str(self, value):
+        return self.represent_scalar(
+            "tag:yaml.org,2002:str", value, style="|" if "\n" in value else None
+        )
+
+
+_ManifestDumper.add_representer(str, _ManifestDumper.represent_str)
+
+
+def _print_render(report, fmt):
+    if fmt == "json":
+        print(json.dumps(report, indent=2))
+    else:
+        if "manifest" in report:
+            text = yaml.dump(report["manifest"], Dumper=_ManifestDumper, sort_keys=False)
+            if load_yaml(text.encode()) != report["manifest"]:
+                raise ValueError("Manifest YAML changed the reviewed object")
+            print(text, end="")
+        if report["compatibility"]["reasons"]:
+            print(json.dumps(report["compatibility"], indent=2), file=sys.stderr)
+    return 0 if "manifest" in report else 1
+
+
 def shared_cli(argv):
     parser = argparse.ArgumentParser(
         prog="adapter shared", description="Review and publish versioned ConfigMap bindings."
     )
-    parser.add_argument("action", choices=["review", "refresh", "apply", "catalog", "match"])
-    parser.add_argument("--catalog", type=Path, help="Trusted Playbooks catalog for match")
+    parser.add_argument(
+        "action", choices=["review", "refresh", "apply", "catalog", "match", "render", "serve"]
+    )
+    parser.add_argument(
+        "--catalog", type=Path, help="Trusted Playbooks catalog for match, render or serve"
+    )
+    parser.add_argument("--project", help="Target project for binding lookup")
+    parser.add_argument("--node-type", help="Published node type to review")
+    parser.add_argument("--recipe", help="Exact Playbooks recipe ID")
+    parser.add_argument(
+        "--replay-ports", type=int, help="Reviewed legacy reference port count for this recipe only"
+    )
+    parser.add_argument("--port", type=int, help="Local review server port (default 8767)")
     parser.add_argument("--namespace", required=True)
     parser.add_argument("--kubeconfig", type=Path, required=True)
     parser.add_argument("--client", choices=["oc", "kubectl"], default="oc")
@@ -33,15 +68,31 @@ def shared_cli(argv):
         action="append",
         help="Replace the full private snapshot set (refresh only)",
     )
-    parser.add_argument("--revision", help="Exact digest returned by review (apply only)")
+    parser.add_argument(
+        "--revision",
+        help="Required review revision for apply; optional binding decisionId for render/serve",
+    )
     parser.add_argument("--format", choices=["yaml", "json"], default="yaml")
     args = parser.parse_args(argv)
     if args.snapshot and args.action != "refresh":
         parser.error("Only refresh accepts snapshots")
-    if (args.action == "match") != (args.catalog is not None):
-        parser.error("--catalog is required for match only")
-    if (args.action == "apply") != (args.revision is not None):
-        parser.error("--revision is required for apply only")
+    if (args.action in ("match", "render", "serve")) != (args.catalog is not None):
+        parser.error("--catalog is required for match, render and serve only")
+    if args.action == "apply" and not args.revision:
+        parser.error("apply requires --revision")
+    if args.port is not None and (args.action != "serve" or not 1 <= args.port <= 65535):
+        parser.error("--port requires serve and a valid port")
+    if args.action in ("render", "serve"):
+        if not all((args.recipe, args.node_type, args.project)):
+            parser.error("render and serve require --recipe, --node-type and --project")
+    elif (
+        args.recipe
+        or args.node_type
+        or args.replay_ports is not None
+        or (args.revision and args.action != "apply")
+        or (args.project and args.action != "match")
+    ):
+        parser.error("Unexpected shared binding options")
     try:
         service = SharedInventory(Kubernetes(args.kubeconfig, args.client), args.namespace)
         if args.action == "refresh":
@@ -53,8 +104,30 @@ def shared_cli(argv):
             report = service.apply(args.revision)
         elif args.action == "catalog":
             report = service.catalog()
-        elif args.action == "match":
-            report = service.match(json.loads(args.catalog.read_bytes()))
+        elif args.catalog:
+            catalog = json.loads(args.catalog.read_bytes())
+
+            def matches():
+                return service.match(catalog, project=args.project)
+
+            def render():
+                return service.render(
+                    catalog,
+                    recipe=args.recipe,
+                    node_type=args.node_type,
+                    project=args.project,
+                    replay_ports=args.replay_ports,
+                    expected_revision=args.revision,
+                )
+
+            if args.action == "serve":
+                from .server import serve
+
+                serve(port=args.port or 8767, shared_matches=matches, shared_render=render)
+                return 0
+            if args.action == "render":
+                return _print_render(render(), args.format)
+            report = matches()
         else:
             report = service.review()
     except InventoryError as exc:

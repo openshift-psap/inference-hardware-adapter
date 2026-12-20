@@ -474,11 +474,12 @@ measurement imports can contribute evidence independently of this future kind.
    equal positive requests and limits or verify admission supplies both,
    never both writers. Explicit claims require Pod alias/template and named
    container consumer; never charge covered demand again. Verify translation
-   for synthetic composite keys. Require project-local Multus selections
-   for **every** RoCE interface including pairs and claims. Verify NAD content,
-   CNI/IPAM/routing, device mapping and prerequisites everywhere. For IB
-   verify its own partition, exposure and transport. Native-only RoCE setup
-   is unsupported. One shared service annotation requires identical ordered
+   for synthetic composite keys. For approved `compositeRoce` the driver
+   owns preparation: request the pair only. For shared and SR-IOV/Multus
+   require project-local NADs for every participating interface. Verify NAD content,
+   CNI/IPAM/routing, device mapping and prerequisites there. For IB
+   verify its own partition, exposure and transport. Other native-only RoCE
+   strategies are unsupported. One shared service annotation requires identical ordered
    lists; never union unequal roles. Verify prepare-time writers separately.
 8. **Check units, not key spelling.** Shared substitution requires a whole
    dedicated GPU pool, full NIC exposure and no mandatory fixed pairing.

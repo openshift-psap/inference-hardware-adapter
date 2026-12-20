@@ -4,9 +4,9 @@ from collections import Counter, defaultdict
 import re
 
 from .inventory import pci_address
+from .documents import PAIR
 from .locality import _path
 
-PAIR = "composite.dra.io/gpu-nic-pair"
 SLICES = "/apis/resource.k8s.io/v1/resourceslices"
 STATES = "/apis/sriovnetwork.openshift.io/v1/sriovnetworknodestates"
 

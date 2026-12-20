@@ -67,7 +67,7 @@ data:
 may occur only once. Removing a row stages withdrawal; an empty list
 withdraws everything only after review and apply. NAD order determines
 interface order. The initial mapping assumes a uniform per-pod allocation.
-Per-role overrides, SR-IOV and composite publication are follow-up work.
+Per-role overrides and SR-IOV publication are follow-up work.
 
 For [whole-node shared RoCE](hardware-inventory-contract.md#shared-rdma-versus-sr-iov),
 `exclusivePorts` is optional. Omission or `false` produces a review warning,
@@ -81,7 +81,7 @@ shared review
 # Read previous/proposed values, actions and blockers. Copy the top-level revision.
 shared apply --revision 'sha256:<review digest>'
 shared catalog
-shared match --catalog "$PLAYBOOKS/.build/site/catalog.json"
+shared match --catalog "$PLAYBOOKS/.build/site/catalog.json" --project inference
 ```
 
 `review` does not write. Actions are `add`, `edit`, `remove`, `revalidate`,
@@ -93,6 +93,109 @@ Python equivalent is `SharedInventory(Kubernetes(path), namespace)` with
 `catalog` reads only the public projection. `match` is an administrator
 operation: it rechecks the private decision and live evidence before
 screening a Playbooks catalog. A class match does not authorize deployment.
+
+## Driver-managed composite RoCE
+
+In alpha 4, select `compositeRoce` **instead of**
+`sharedRoce` on the binding. Upgrade readers and the refresh image before
+using this field; installed alpha 3 readers do not recognize it.
+
+```yaml
+compositeRoce:
+  project: kimi-k3
+  fabricGroup: janus-roce
+  allToAll: true
+```
+
+Approval means the administrator has confirmed that the target project
+supports `composite.dra.io/gpu-nic-pair` and that the installed driver
+owns preparation. The adapter verifies complete pair offers and distinct
+GPU and active Ethernet NIC endpoints against node snapshots. It does not
+need to list NADs for this strategy. The adapter cannot prove successful
+driver preparation from offers alone.
+
+For an eight-GPU TP stage, the only device resource in each main container
+is the pair key. CPU and memory remain as specified by the source:
+
+```yaml
+resources:
+  requests:
+    composite.dra.io/gpu-nic-pair: "8"
+  limits:
+    composite.dra.io/gpu-nic-pair: "8"
+```
+
+The limit mirrors the request; it is not a second allocation. The adapter
+does not add component resources, claim references or a Multus annotation.
+Conflicting writers, missing pairs or a different project withhold rendering.
+See the [Janus in-memory replay](research/janus-helm.md#composite-target-replay).
+
+## Resolve an approved binding for a recipe
+
+Use the [administrator-selected strategy](hardware-inventory-contract.md#administrator-defined-strategy-selection)
+from the live publication. The CLI, library and HTTP handlers recheck the
+private applied record, public selector, class evidence and referenced NADs.
+They never read `iha-staged` or choose another allocation provider.
+
+```sh
+CATALOG="$PLAYBOOKS/.build/site/catalog.json"
+shared match --catalog "$CATALOG" --project kimi-k3 --format json
+
+# For a complete recipe, no legacy override is needed.
+shared render --catalog "$CATALOG" --project kimi-k3 \
+  --node-type h200-8-roce --recipe glm-5.3-flash-h200-x8-mtp3
+```
+
+`--namespace` in the `shared` shell function selects the inventory store.
+`--project` selects the target workload namespace. Without `--project`,
+`match` remains a general screen and cannot resolve a distributed binding.
+For RoCE, the project must match the applied strategy's `project`. In
+shared mode the approved resource quantity and ordered NADs are reused for both roles,
+and participating rates come from the lowest observed rate per approved
+PCI mapping. A single-node recipe uses the standard GPU resource without
+adding network requests or attachments.
+
+Pass `--revision` with the selected class's `decisionId` from `shared match`
+to reject a changed binding between selection and review. This is different
+from the top-level digest that approves staged edits via `shared apply`.
+Rendering currently requires an exact RHOAI 3.6 target and one supported,
+digest-verified artifact. Older suggestions are not automatically rewritten.
+
+### Reviewed legacy Kimi-K3 replay
+
+The published binding cannot supply missing **source** requirements. The
+unmodified Kimi-K3 export lacks port count and speed, so normal review
+withholds YAML. Only for the separately reviewed Phase 0 reference, use:
+
+```sh
+shared render --catalog "$CATALOG" --project kimi-k3 \
+  --node-type h200-8-roce --recipe kimi-k3-vllm-h200-pp2-tp8 \
+  --revision "$DECISION_ID" --replay-ports 8
+```
+
+This records a manual reference count, not a different target strategy.
+A conflict with the published count or reference is blocking. Missing
+reference speed remains a warning. Default output is round-trip checked
+manifest YAML with advisories on stderr. `--format json` returns the
+review object, input digests, strategy, manifest digest and change list.
+Exit status 1 means no manifest passed review; 2 indicates an input or
+inventory error. No workload is submitted.
+
+### Python and local HTTP
+
+`SharedInventory.match(catalog, project=...)` and
+`SharedInventory.render(catalog, recipe=..., node_type=..., project=...,
+expected_revision=..., replay_ports=...)` use the same resolver. To serve
+the two JSON results locally, replace `render` with `serve` above:
+
+- `GET /v1/shared/matches` screens the catalog without a replay override.
+- `GET /v1/shared/render` reviews only the operator-selected recipe and
+  can use its explicit replay setting.
+
+The server binds to `127.0.0.1:8767` by default. The catalog is fixed at
+startup; each request checks current approvals and evidence. Query overrides
+are rejected. Check for a manifest even on HTTP 200; a stale or missing
+binding returns HTTP 409. See [Janus results](research/janus-helm.md#project-specific-binding-review).
 
 ## Optional infrastructure metadata
 

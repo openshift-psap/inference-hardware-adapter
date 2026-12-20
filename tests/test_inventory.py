@@ -1215,6 +1215,254 @@ def test_shared_network_pins_and_invalid_draft(shared_cluster, attested):
     assert objects["iha-staged"]["data"]["bindings.yaml"] == "invalid: ["
 
 
+@pytest.fixture
+def approved_roce(shared_cluster):
+    service, rows, objects, edit, calls = shared_cluster
+    (c,) = service.refresh(rows)["classes"]
+    net = dict(
+        project="kimi-k3",
+        resource="nvidia.com/roce",
+        fabricGroup="fabric-a",
+        unitsPerPod=1,
+        nads=[n["metadata"]["name"] for n in service.reader.nads],
+        allToAll=True,
+    )
+    binding = dict(name="h200-8-roce", classId=c["classId"], formFactor="SXM", sharedRoce=net)
+    edit([binding])
+    service.apply(service.review()["revision"])
+    # Even a syntactically valid, different draft must never influence a render.
+    edit([dict(binding, sharedRoce=dict(net, nads=net["nads"][::-1]))])
+    calls.clear()
+    data = matching_catalog()
+    args = dict(
+        node_type=binding["name"], project=net["project"], recipe=data["entries"][0]["identity"][1]
+    )
+    return service, data, args, objects, calls
+
+
+def test_project_match_and_bound_render_use_exact_applied_mapping(approved_roce):
+    service, data, args, _, calls = approved_roce
+    unscoped = service.match(data)
+    assert "missing_binding" in {r["code"] for r in unscoped["classes"][0]["entries"][0]["reasons"]}
+    match = service.match(data, project=args["project"])
+    (group,) = match["classes"]
+    entry = group["entries"][0]
+    assert entry["decision"] == "indeterminate"
+    assert {r["code"] for r in entry["reasons"]} == {
+        "missing_reference_network",
+        "external_nic_coordination",
+    }
+    assert "manifest" not in service.render(data, **args)
+    replay = service.render(data, **args, replay_ports=8, expected_revision=group["decisionId"])
+    assert replay["strategy"] == "shared-roce"
+    assert replay["inputs"]["binding"] == group["decisionId"]
+    assert replay["inputs"]["publication"] == match["publicationRevision"]
+    expected = load_yaml((ROOT / "janus-shared-rdma.yaml").read_bytes())
+    for key in ("template", "worker"):
+        expected["spec"][key]["nodeSelector"] = service.catalog()["nodeTypes"][0]["nodeSelector"]
+    assert replay["manifest"] == expected
+    assert "private-" not in json.dumps(replay)
+    assert all("iha-staged" not in c and not c.startswith("replace ") for c in calls)
+    single = service.render(data, recipe="single", node_type=args["node_type"], project="chat")
+    assert single["strategy"] == "standard-gpu"
+    assert "roce" not in json.dumps(single["manifest"])
+    assert single["manifest"]["metadata"]["namespace"] == "chat"
+
+
+def test_shared_render_never_guesses_or_falls_back(approved_roce):
+    service, data, args, objects, _ = approved_roce
+    wrong = service.render(data, **dict(args, project="other"), replay_ports=8)
+    assert "manifest" not in wrong
+    assert "project_mismatch" in {r["code"] for r in wrong["compatibility"]["reasons"]}
+    with pytest.raises(InventoryError, match="revision_changed"):
+        service.render(data, **args, expected_revision="old")
+    with pytest.raises(InventoryError, match="missing_binding"):
+        service.render(data, **dict(args, node_type="not-published"))
+    with pytest.raises(InventoryError, match="expected_one"):
+        service.render(dict(data, entries=data["entries"] * 2), **args)
+    service.reader.release = "3.7.0"
+    assert "manifest" not in service.render(data, **args, replay_ports=8)
+    service.reader.release = "3.6.0"
+    service.reader.nads[0]["metadata"]["uid"] = "replaced"
+    with pytest.raises(InventoryError, match="binding_withheld"):
+        service.render(data, **args, replay_ports=8)
+    cm = objects["iha-catalog"]["data"]
+    doc = yaml.safe_load(cm["catalog.yaml"])
+    doc["metadata"]["revision"] = "sha256:" + "0" * 64
+    cm["catalog.yaml"] = yaml.safe_dump(doc)
+    with pytest.raises(InventoryError, match="publication_revision_mismatch"):
+        service.render(data, **args, replay_ports=8)
+
+
+@pytest.mark.parametrize("source_key", [PAIR, "nvidia.com/gpu"])
+def test_driver_prepares_composite_without_multus_or_component_requests(shared_cluster, source_key):
+    service, rows, _, edit, calls = shared_cluster
+    # There is no device-plugin resource and no project NAD on this site.
+    for node in service.reader.nodes:
+        del node["status"]["allocatable"]["nvidia.com/gpu"]
+    service.reader.nads.clear()
+    (c,) = service.refresh(rows)["classes"]
+    binding = dict(
+        name="paired",
+        classId=c["classId"],
+        formFactor="SXM",
+        compositeRoce=dict(project="kimi-k3", fabricGroup="fabric-a", allToAll=True),
+    )
+    edit([binding])
+    review = service.review()
+    assert not review["changes"][0]["blockers"]
+    service.apply(review["revision"])
+    assert service.refresh()["published"] == ["paired"]
+    data = matching_catalog()
+    entry = data["entries"][0]
+    body = SOURCE.replace(PAIR.encode(), source_key.encode())
+    entry["artifacts"] = [dict(body=body.decode(), sha256=digest(body)[7:])]
+    facts = entry["hardware"]["data"]
+    facts["network"].update(ports_per_node=8, link_speed_gbps=200)
+    entry["compatibility_signature"]["hardware_sha256"] = digest(facts)[7:]
+    report = service.match(data, project="kimi-k3")
+    assert report["classes"][0]["entries"][0]["decision"] == "compatible"
+    result = service.render(
+        data, recipe=entry["identity"][1], project="kimi-k3", node_type="paired"
+    )
+    assert result["strategy"] == "composite-roce"
+    expected = load_yaml(SOURCE)
+    expected["metadata"]["namespace"] = "kimi-k3"
+    for role in ("template", "worker"):
+        expected["spec"][role]["nodeSelector"] = c["selector"]
+    assert result["manifest"] == expected
+    assert all("network-attachment-definitions" not in path for path in calls)
+    assert not any(
+        "external_nic_coordination" == r["code"] for r in result["compatibility"]["reasons"]
+    )
+    rows[1]["ports"][0]["state"] = "DOWN"
+    assert service.refresh(rows)["withheld"] == ["paired"]
+
+
+def test_composite_rejects_dual_binding_and_missing_pairs(shared_cluster):
+    service, rows, _, edit, _ = shared_cluster
+    for row in rows:
+        row["ports"][0]["state"] = "DOWN"
+    (c,) = service.refresh(rows)["classes"]
+    fabric = dict(project="kimi-k3", fabricGroup="fabric-a", allToAll=True)
+    binding = dict(name="paired", classId=c["classId"], formFactor="SXM", compositeRoce=fabric)
+    edit([binding])
+    review = service.review()
+    assert "unverified_composite_pairs" in review["changes"][0]["blockers"]
+    with pytest.raises(InventoryError, match="binding_has_blockers"):
+        service.apply(review["revision"])
+    edit(
+        [
+            dict(
+                binding,
+                sharedRoce=dict(fabric, resource="nvidia.com/roce", unitsPerPod=1, nads=["rail"]),
+            )
+        ]
+    )
+    with pytest.raises(ValueError, match="never both"):
+        service.review()
+
+
+def test_composite_offer_does_not_replace_missing_admin_network(shared_cluster):
+    service, rows, _, edit, _ = shared_cluster
+    (candidate,) = service.refresh(rows)["classes"]
+    assert candidate["allocations"]["composite"]["endpointMatch"]
+    edit([dict(name="standard", classId=candidate["classId"], formFactor="SXM")])
+    service.apply(service.review()["revision"])
+    catalog = matching_catalog()
+    result = service.render(
+        catalog,
+        recipe=catalog["entries"][0]["identity"][1],
+        project="kimi-k3",
+        node_type="standard",
+        replay_ports=8,
+    )
+    assert "manifest" not in result
+    assert "missing_binding" in {r["code"] for r in result["compatibility"]["reasons"]}
+
+
+def test_shared_reference_must_match_participating_ports(approved_roce):
+    service, data, args, _, _ = approved_roce
+    entry = data["entries"][0]
+    facts = entry["hardware"]["data"]
+    for count in (4, 8):
+        facts["network"].update(ports_per_node=count, link_speed_gbps=400)
+        entry["compatibility_signature"]["hardware_sha256"] = digest(facts)[7:]
+        screen = service.match(data, project=args["project"])["classes"][0]["entries"][0]
+        review = service.render(data, **args)
+        assert screen["decision"] == review["compatibility"]["decision"]
+        if count == 4:
+            assert "manifest" not in review and screen["decision"] == "incompatible"
+        else:
+            assert screen["decision"] == "compatible_with_warnings"
+            assert "network_speed_below_reference" in {r["code"] for r in screen["reasons"]}
+            assert "manifest" in review
+
+
+def test_shared_cli_yaml_and_http_results(approved_roce, monkeypatch, tmp_path, capsys):
+    from inference_hardware_adapter import cli, server
+    from http.client import HTTPConnection
+    from http.server import ThreadingHTTPServer
+    from threading import Thread
+
+    service, data, args, _, _ = approved_roce
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps(data))
+    monkeypatch.setattr(cli, "Kubernetes", lambda *a: service.reader)
+    flags = [
+        "--kubeconfig",
+        "fake",
+        "--namespace",
+        "test",
+        "--catalog",
+        str(path),
+        "--project",
+        args["project"],
+        "--recipe",
+        args["recipe"],
+        "--node-type",
+        args["node_type"],
+    ]
+    assert cli.main(["shared", "render", *flags]) == 1
+    blocked = capsys.readouterr()
+    assert blocked.out == "" and "missing_reference_network" in blocked.err
+    flags += ["--replay-ports", "8"]
+    assert cli.main(["shared", "render", *flags]) == 0
+    output = capsys.readouterr()
+    assert "k8s.v1.cni.cncf.io/networks: |-" in output.out
+    assert cli.main(["shared", "render", *flags, "--format", "json"]) == 0
+    expected = json.loads(capsys.readouterr().out)
+    assert expected["manifest"] == yaml.safe_load(output.out)
+
+    def serve(*, port, shared_matches, shared_render):
+        handler = server.handler(shared_matches=shared_matches, shared_render=shared_render)
+        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as srv:
+            thread = Thread(target=srv.serve_forever, daemon=True)
+            thread.start()
+
+            def get(route):
+                conn = HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+                conn.request("GET", "/v1/shared/" + route)
+                response = conn.getresponse()
+                body = json.loads(response.read())
+                conn.close()
+                return response.status, body
+
+            try:
+                assert get("render") == (200, expected)
+                assert get("matches") == (200, service.match(data, project=args["project"]))
+                assert get("render?project=other")[0] == 400
+                service.reader.nads.clear()
+                status, body = get("render")
+                assert (status, body) == (409, {"error": "binding_withheld"})
+            finally:
+                srv.shutdown()
+                thread.join()
+
+    monkeypatch.setattr(server, "serve", serve)
+    assert cli.main(["shared", "serve", *flags]) == 0
+
+
 def test_shared_refresh_preserves_unaffected_class(shared_cluster):
     service, rows, objects, edit, _ = shared_cluster
     for i, node in enumerate(service.reader.nodes):

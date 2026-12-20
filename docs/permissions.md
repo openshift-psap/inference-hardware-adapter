@@ -78,7 +78,7 @@ able to create arbitrary pods there may be able to mount private ConfigMaps.
 | `shared apply` | `iha-publisher`: `get` on all three; `update` on `iha-inventory` and `iha-catalog` only | Same as review |
 | `shared refresh` | `get` and `update` on generated inventory and catalog only | Class discovery, NAD lists for applied network references, local snapshot files if supplied |
 | `shared catalog` | `iha-catalog-reader`: `get` on `iha-catalog` only | No Node or project reads |
-| `shared match` | `get` on generated inventory and catalog | Class discovery, applied NADs, runtime-version lookup and trusted local Playbooks export |
+| `shared match`, `shared render`, `shared serve` | `get` on generated inventory and catalog | Class discovery, applied project NADs, runtime-version lookup and trusted local Playbooks export. No staged document access, cluster writes, pod creation or workload submission. The HTTP server uses the operator's identity. |
 
 ### Check the current operator's permissions
 

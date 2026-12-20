@@ -138,6 +138,28 @@ Both the SDK and a versioned offline snapshot should produce the same normalized
 
 Treat Playbooks `memory_per_gpu_gib` as nominal reference metadata. Preserve units and identify model and form factor directly. No minimum GPU memory field, threshold or tolerance is used. Host memory requests and simulator memory feasibility remain separate checks.
 
+### Administrator-defined strategy selection
+
+**First round · 20 December 2026.** Discovery reports allocation offers.
+The administrator chooses the strategy through the staged binding. For each
+class, project and serving role, the resolver must find exactly one applicable
+approved mapping and validate it against the recipe. A missing, ambiguous,
+stale or incompatible mapping withholds the manifest and explains why.
+Changing strategy requires a new review and approval.
+
+The source recipe's resource key does not override site policy. On Janus,
+`h200-8-roce` uses the approved whole-node shared RDMA mapping and eight
+Multus attachments, even when the recipe requests `composite.dra.io/gpu-nic-pair`.
+Discovering composite offers does not authorize switching to them. For
+[driver-managed composite RoCE](shared-inventory.md#driver-managed-composite-roce),
+the pair request is the entire pod-level device contract. The site handles
+dispatch to component drivers and prepares the network. The adapter must
+not add NADs, component requests or explicit claims for that allocation.
+
+Automatic ranking, preference for the recipe's original allocator and
+fallback between strategies are deferred. Consumers can display the
+selected strategy but cannot override it.
+
 ### Partial-node prefill and decode
 
 **Decision · 18 December 2026.** Evaluate allocation per serving pod and
@@ -217,7 +239,7 @@ Eight VFs from a pooled resource do not guarantee one VF from each of eight port
 
 ### Compatibility results
 
-**RoCE binding requirement:** every participating RoCE interface on every role must have an approved Multus NetworkAttachmentDefinition (NAD) selection. Map each required port to its network and intended pod interface; verify the reference resolves in the project and that the mapping works on every eligible node. An extended resource, DRA allocation or default pod network cannot replace a NAD. A shared allocation may expose many verbs devices; do not multiply shared requests by the attachment count. If the mapping is incomplete, report `missing_binding` for the affected role and omit the deployable manifest. An unsupported attachment mechanism is `unsupported_binding`. See [Janus pod evidence](research/r1-multus.md).
+**RoCE binding requirement:** shared host-device and SR-IOV/Multus strategies require one approved project-local NAD per participating interface. Verify each mapping on every eligible node. Never multiply shared requests by attachment count. The explicitly selected driver-managed composite strategy delegates preparation and requires no adapter-authored attachments. If the selected mapping is incomplete, report `missing_binding` and withhold the manifest. See [Janus pod evidence](research/r1-multus.md).
 
 Return a decision per candidate class with a list of reasons. Each reason identifies the affected role, field, code, severity and plain-language explanation, with expected and observed values when safe to disclose. Return all relevant mismatches. Do not encode suggested actions, button labels or retry instructions in the API. The following vocabulary is a design proposal; it does not change the inventory JSON Schema.
 

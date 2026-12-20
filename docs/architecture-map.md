@@ -1,13 +1,15 @@
 # Inference hardware adapter · Architecture and progress
 
-**Last reviewed: 18 December 2026.** `adapter classes discover` now groups
+**Last reviewed: 20 December 2026.** `adapter classes discover` now groups
 nodes and allocation offers before recipe selection. Janus yielded one
 two-node H200 candidate. [Catalog matching](classes.md#catalog-wide-matching)
 is available in Python, the CLI and the local API.
 **First-release storage: [versioned ConfigMaps](shared-inventory.md).**
 The [Janus alpha 3 upgrade](research/janus-helm.md#alpha-3-infrastructure-metadata)
 published provider-qualified metadata for `h200-8-roce` without changing
-placement. Next: resolve approved shared mappings during recipe review.
+placement. The [project-specific resolver](shared-inventory.md#resolve-an-approved-binding-for-a-recipe)
+passed read-only Janus review. Composite rendering passed an in-memory
+replay; admission and device preparation remain unverified.
 See the [first-stage plan](first-stage.md).
 Bare-metal testing is deferred until the owner confirms test access. See the
 [current working notes](research/README.md#current-handoff) for evidence and limitations.
@@ -51,7 +53,9 @@ flowchart TB
     PB --> MatchCatalog
     DSC["⚪ Ready DataScienceCluster release"] --> Rank["🟢 Exact versions first<br/>Older minor versions with warnings"]
     MatchCatalog --> Rank
-    Rank -->|Select recipe for binding review| D
+    Rank -->|Select recipe and project| Resolve["🟢 Resolve applied mapping"]
+    Shared --> Resolve
+    Resolve --> M
     R --> D
     E --> D
     PB --> D
@@ -171,10 +175,15 @@ publication survived an on-cluster refresh without changing the draft.
 flowchart TB
     Recipe["Pinned recipe and hardware requirements"] --> Checks
     Site["Trusted static binding or live-reviewed candidate"] --> Checks
+    Shared["Applied administrator bindings"] --> Resolve{"Exactly one approved strategy<br/>for this class, project and role?"}
+    Resolve -->|Yes| Checks
+    Resolve -->|No| Block
     Checks["Evaluate all applicable checks"] --> GPU["Model, variant, dedicated GPUs,<br/>interconnect and domain layout"]
     Checks --> Capacity["Node count, CPU, memory and GPU allocation"]
-    Checks --> Network["Distributed only: transport, port count,<br/>rates, resources, NADs and fabric"]
-    Network --> Whole["Shared host-device: all dedicated GPUs per pod"]
+    Checks --> Network["Distributed: transport, port count,<br/>rates, resources and fabric"]
+    Network --> Whole["Shared host-device: all GPUs and approved NADs"]
+    Network --> Pair["Composite: one pair per GPU<br/>Driver prepares GPU and NIC"]
+    Pair --> Decision
     Whole --> Advisory["Other NIC consumers: site coordination advisory"]
     Advisory --> Decision
     Network --> Direct["Check GPUDirect if required"]
@@ -185,7 +194,7 @@ flowchart TB
     Capacity --> Decision
     Direct --> Decision
     Decision -->|Unsupported, incompatible or indeterminate| Block["Withhold manifest"]
-    Decision -->|Compatible, with or without warnings| Adapt["Bind site resources, selectors and attachments"]
+    Decision -->|Compatible, with or without warnings| Adapt["Bind site resources, selectors and strategy-specific attachments"]
     Adapt --> Output["Preserve recipe settings; return YAML, digest and diff"]
 ```
 
@@ -195,7 +204,8 @@ extra bandwidth cannot replace missing ports. A split 4+4 NVLink layout
 does not satisfy an unqualified TP8 requirement. See the [hardware contract](hardware-inventory-contract.md)
 and [offline examples](offline-cli.md).
 
-For [partial-node prefill and decode](hardware-inventory-contract.md#partial-node-prefill-and-decode),
+[Strategy selection is administrator-defined](hardware-inventory-contract.md#administrator-defined-strategy-selection).
+Automatic ranking and fallback are deferred. For [partial-node prefill and decode](hardware-inventory-contract.md#partial-node-prefill-and-decode),
 the first round targets per-port SR-IOV or the existing composite pair
 resource. Independent GPU and NIC DRA configuration is deferred. Whole-node
 shared RDMA is not a fallback. Current P/D layouts remain unsupported.
@@ -241,7 +251,10 @@ flowchart TD
     Review --> Match["🟢 Catalog-wide hardware screening"]
     Match --> Shared["🟢 Janus class published and refreshed"]
     Shared --> Access["🟢 Editor, reviewer, consumer and refresh RBAC checks"]
-    Shared --> Consumers["🔵 ConfigIQ plugin: Recipes and sizing"]
+    Shared --> Resolver["🟢 Shared binding resolver"]
+    Resolver --> Composite["🟡 Composite rendering verified in memory"]
+    Composite --> Prepare["🔵 Next: verify admission and preparation"]
+    Resolver --> Consumers["🔵 ConfigIQ plugin: Recipes and sizing"]
     Shared --> Chart["🟢 Helm lifecycle and consumer RBAC on Janus"]
     Registry["🟢 GHCR image: anonymous pull verified"] --> Chart
     Chart --> Install["🟢 Clean installation and CPU-only refresh"]
@@ -257,10 +270,10 @@ independently of the [original design phases](distributed-inference-inventory.md
 | Core adapter | 🟢 Python, CLI, local API, compatibility and rendering | Extend [fixture coverage](../fixtures/glm-5.3-flash/rhoai-3.6/README.md) as new hardware is qualified. |
 | RHAII collector | 🟢 [Fork build d25cead](publishing.md#passive-collector) on both Janus VMs using a restricted launcher | Bare-metal comparison awaits owner access. |
 | GPUDirect and active tests | 🟢 [Scoped transfer import](discovery.md#gpu-buffer-validation) verified on Janus | Keep partial evidence scoped; define required paths for future hardware classes. |
-| Fabric and allocation | 🟡 Whole-node shared RoCE validated; composite recipe input supported | Qualify per-port SR-IOV and `composite.dra.io/gpu-nic-pair` target bindings. Other DRA configurations, Topograph and placement optimization are deferred. |
+| Fabric and allocation | 🟡 Whole-node shared RoCE validated; [composite rendering replayed](research/janus-helm.md#composite-target-replay) | Qualify actual composite preparation and per-port SR-IOV. Auto selection, other DRA configurations, Topograph and placement optimization are deferred. |
 | Hardware classes and approvals | 🟢 [Local hardware approval](classes.md#local-hardware-approval), separate from recipe-binding approval | Keep local decisions separate from shared publication. |
 | Infrastructure context | 🟢 [Provider-qualified SKU](research/janus-helm.md#alpha-3-infrastructure-metadata) published on Janus and verified after refresh | Keep provider-specific reference mappings separate from placement. |
-| Shared inventory | 🟢 [Janus shared publication](research/janus-helm.md#alpha-2-publication) and consumer read verified before and after refresh | Connect project binding resolution to recipe review. |
+| Shared inventory | 🟢 [Janus project review](research/janus-helm.md#project-specific-binding-review) verified the applied shared RoCE mapping through CLI and HTTP | Qualify additional administrator-selected strategies. |
 | Catalog matching | 🟢 [Reviewer and operator agree](research/janus-helm.md#alpha-2-publication): 19 entries, three 3.6 suggestions plus one older 3.5 suggestion with a warning | [Cross-version RHOAI manifest adaptation is deferred](research/README.md#deferred-items) pending qualification of each version pair, starting with 3.5 → 3.6. |
 | Administrator UI | 🟡 [Read-only class API](classes.md#class-review-api) displays current decisions and blockers | Future UI decisions should call the same Python services as the CLI. |
 | Playbooks | 🟡 Local preview consumes adapter output | Complete [reference network metadata](https://github.com/openshift-psap/inference-playbooks/issues/298) and supply recipe content to ConfigIQ. |

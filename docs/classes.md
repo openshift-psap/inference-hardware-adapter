@@ -171,6 +171,10 @@ or qualify an older artifact. The [recipe-specific discovery](discovery.md)
 and preview paths still target the pinned RHOAI 3.6 examples. Use them
 for allocation, NAD, fabric and ownership review before rendering.
 
+To use a **published** mapping instead of a local hardware-only decision,
+use [shared match and render](shared-inventory.md#resolve-an-approved-binding-for-a-recipe)
+with the intended workload project.
+
 ## What a candidate means
 
 - The starting population is NVIDIA product-labelled nodes. `skipped` counts

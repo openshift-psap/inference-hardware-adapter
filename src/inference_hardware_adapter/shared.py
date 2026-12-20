@@ -10,10 +10,20 @@ from pydantic import Field, model_validator
 import yaml
 
 from .classes import _discover_classes
-from .catalog import _screen
+from .catalog import _screen, render_candidate
 from .class_review import class_blockers
 from .core import SHARED_NIC_ADVISORY, Findings, digest
-from .documents import VERSION, Label, Network, Record, Resource, Slug, load_yaml, qualified_name
+from .documents import (
+    PAIR,
+    VERSION,
+    Label,
+    Network,
+    Record,
+    Resource,
+    Slug,
+    load_yaml,
+    qualified_name,
+)
 from .inventory import InventoryError, inspect_network_nads, pci_address
 from .infrastructure import Infrastructure, Provider
 
@@ -23,13 +33,16 @@ STAGE = ("iha-staged", "bindings.yaml")
 CATALOG = ("iha-catalog", "catalog.yaml")
 
 
-class SharedNetwork(Record):
+class Fabric(Record):
     project: Slug
     fabricGroup: Slug
+    allToAll: bool
+
+
+class SharedNetwork(Fabric):
     resource: Resource
     unitsPerPod: int = Field(gt=0)
     nads: list[Slug] = Field(min_length=1)
-    allToAll: bool
     exclusivePorts: bool | None = None
 
 
@@ -38,6 +51,13 @@ class Binding(Record):
     formFactor: str = Field(pattern=r"^(SXM[0-9]*|PCIE)$")
     infrastructure: Provider | None = None
     sharedRoce: SharedNetwork | None = None
+    compositeRoce: Fabric | None = None
+
+    @model_validator(mode="after")
+    def one_network_strategy(self):
+        if self.sharedRoce and self.compositeRoce:
+            raise ValueError("Select either sharedRoce or compositeRoce, never both")
+        return self
 
 
 class NamedBinding(Binding):
@@ -175,6 +195,41 @@ class ConfigMaps:
         return json.loads(proc.stdout)
 
 
+def _composite_network(candidate, snapshots, issues):
+    offer = candidate["allocations"].get("composite", {})
+    count = candidate["hardware"]["gpusPerNode"]
+    if (
+        offer.get("resource") != PAIR
+        or offer.get("pairs") != count
+        or offer.get("endpointMatch") is not True
+        or len(snapshots) != candidate["nodes"]
+    ):
+        issues.add("unverified_composite_pairs")
+        return None
+    rates = [[] for _ in range(count)]
+    for row in snapshots:
+        # Only the NICs in the verified ResourceSlice pairs participate.
+        # No interface names, NADs or additional requests come from these slots.
+        ports = {pci_address(p.get("bdf")): p for p in row["ports"]}
+        for i, (_, nic) in enumerate(row["compositePairs"]):
+            rate = ports[nic].get("rateMbps")
+            if type(rate) is int and rate > 0:
+                rates[i].append(rate)
+    return Network(
+        mode="composite",
+        transport="roce",
+        rdma=True,
+        allToAll=True,
+        ports=[
+            dict(
+                slot=f"pair-{i}",
+                observedMbps=min(values) if len(values) == len(snapshots) else None,
+            )
+            for i, values in enumerate(rates)
+        ],
+    )
+
+
 def _network_evidence(reader, network, candidate, snapshots, issues):
     shared = candidate["allocations"].get("shared", {})
     pools = shared.get("unitsByResource", {})
@@ -182,21 +237,29 @@ def _network_evidence(reader, network, candidate, snapshots, issues):
         issues.add("whole_node_gpu_required")
     if pools.get(network.resource, 0) < network.unitsPerPod:
         issues.add("insufficient_shared_units")
-    if not network.allToAll:
-        issues.add("unconfirmed_fabric")
-    if candidate["nodes"] < 2:
-        issues.add("insufficient_nodes")
     if len(set(network.nads)) != len(network.nads):
         issues.add("duplicate_attachment")
     ports = [
         dict(slot=f"p{i}", interface=f"rail{i}", nad=name) for i, name in enumerate(network.nads)
     ]
-    net = Network(mode="shared", transport="roce", ports=ports)
+    net = Network(
+        mode="shared",
+        transport="roce",
+        ports=ports,
+        resource=network.resource,
+        unitsPerPod=network.unitsPerPod,
+        allocatableUnits=pools.get(network.resource) or None,
+        allToAll=network.allToAll,
+        exclusivePorts=network.exclusivePorts,
+        rdma=True,
+    )
     findings = Findings()
     pins, devices = inspect_network_nads(reader, network.project, net, findings)
     issues.update(reason["code"] for _, reason in findings.rows)
-    for row in snapshots:
-        for addr in devices:
+    by_nad = {port.nad: port for port in net.ports}
+    for addr, nad in devices.items():
+        rates = []
+        for row in snapshots:
             matching = [p for p in row["ports"] if pci_address(p.get("bdf")) == addr]
             if (
                 len(matching) != 1
@@ -204,13 +267,20 @@ def _network_evidence(reader, network, candidate, snapshots, issues):
                 or matching[0].get("layer") != "Ethernet"
             ):
                 issues.add("unverified_port")
-    return pins
+                continue
+            rate = matching[0].get("rateMbps")
+            if type(rate) is int and rate > 0:
+                rates.append(rate)
+        if rates and len(rates) == len(snapshots):
+            by_nad[nad].observedMbps = min(rates)
+    return pins, net
 
 
 def _evaluate(reader, bindings, inventory):
     report, members = _discover_classes(reader, inventory.snapshots, retain_retired=True)
     classes = {c["classId"]: c for c in report["classes"]}
     rows = {}
+    networks = {}
     for name, b in sorted(bindings.items()):
         candidate = classes.get(b.classId)
         issues = set()
@@ -219,19 +289,29 @@ def _evaluate(reader, bindings, inventory):
             issues.add("class_missing")
         else:
             issues.update(class_blockers(candidate))
-            if "devicePlugin" not in candidate["allocations"]:
+            if not b.compositeRoce and "devicePlugin" not in candidate["allocations"]:
                 issues.add("standard_gpu_required")
             if candidate["hardware"]["formFactor"] not in (None, b.formFactor):
                 issues.add("form_factor_conflict")
-            if b.sharedRoce:
+            fabric = b.sharedRoce or b.compositeRoce
+            if fabric:
+                if not fabric.allToAll:
+                    issues.add("unconfirmed_fabric")
+                if candidate["nodes"] < 2:
+                    issues.add("insufficient_nodes")
+            if b.compositeRoce:
+                networks[name] = _composite_network(candidate, members[b.classId], issues)
+            elif b.sharedRoce:
                 try:
-                    pins = _network_evidence(
+                    pins, networks[name] = _network_evidence(
                         reader, b.sharedRoce, candidate, members[b.classId], issues
                     )
                 except (InventoryError, ValueError, KeyError, TypeError, AttributeError):
                     issues.add("attachment_lookup_failed")
         # Preserve pre-existing hardware-only approvals and selector-only catalogs.
-        binding_data = b.model_dump(exclude={"infrastructure"})
+        binding_data = b.model_dump(exclude={"infrastructure", "compositeRoce"})
+        if b.compositeRoce:
+            binding_data["compositeRoce"] = b.compositeRoce.model_dump()
         if b.infrastructure:
             detected = candidate and candidate.get("infrastructure")
             if not detected:
@@ -247,7 +327,7 @@ def _evaluate(reader, bindings, inventory):
             rows[name]["warnings"] = [
                 dict(code="external_nic_coordination", message=SHARED_NIC_ADVISORY)
             ]
-    return report, classes, rows
+    return report, classes, rows, networks
 
 
 def _now():
@@ -289,12 +369,21 @@ class SharedInventory:
     def catalog(self):
         return Catalog.model_validate(self.maps.read(CATALOG)[1]).model_dump(exclude_none=True)
 
-    def match(self, catalog):
+    def _current(self):
         """Recheck the last publication against live evidence; never consult draft edits."""
         published = self.catalog()
         inventory = Inventory.model_validate(self.maps.read(INVENTORY)[1])
+        names = [e["name"] for e in published["nodeTypes"]]
+        if names and (
+            not set(names) <= inventory.applied.keys()
+            or published.get("metadata", {}).get("revision")
+            != digest([(n, inventory.applied[n].revision) for n in names])
+        ):
+            raise InventoryError("publication_revision_mismatch")
+        if len({inventory.applied[n].binding.classId for n in names}) != len(names):
+            raise InventoryError("ambiguous_published_binding")
         bindings = {name: d.binding for name, d in inventory.applied.items()}
-        report, classes, rows = _evaluate(self.reader, bindings, inventory)
+        report, classes, rows, networks = _evaluate(self.reader, bindings, inventory)
         current = []
         for entry in published["nodeTypes"]:
             name = entry["name"]
@@ -310,10 +399,13 @@ class SharedInventory:
             expected = _node_type(name, saved.binding, candidate)
             if expected.model_dump(exclude_none=True) != entry:
                 continue
+            fabric = saved.binding.sharedRoce or saved.binding.compositeRoce
             current.append(
                 dict(
                     candidate,
                     nodeType=name,
+                    approvedNetwork=networks.get(name),
+                    networkProject=fabric.project if fabric else None,
                     approvalBlockers=[],
                     localApproval=dict(
                         state="approved",
@@ -323,8 +415,44 @@ class SharedInventory:
                 )
             )
         report["classes"] = current
-        result = _screen(catalog, self.reader, report)
-        result["withheld"] = sorted(set(bindings) - {c["nodeType"] for c in current})
+        report["withheld"] = sorted(set(bindings) - {c["nodeType"] for c in current})
+        report["publicationRevision"] = published.get("metadata", {}).get("revision")
+        return report
+
+    def match(self, catalog, *, project=None):
+        report = self._current()
+        result = _screen(catalog, self.reader, report, project=project)
+        result["project"] = project
+        result["withheld"] = report["withheld"]
+        result["publicationRevision"] = report["publicationRevision"]
+        return result
+
+    def render(
+        self, catalog, *, recipe, node_type, project, replay_ports=None, expected_revision=None
+    ):
+        report = self._current()
+        selected = [c for c in report["classes"] if c["nodeType"] == node_type]
+        if len(selected) != 1:
+            raise InventoryError(
+                "binding_withheld" if node_type in report["withheld"] else "missing_binding"
+            )
+        candidate = selected[0]
+        if (
+            expected_revision is not None
+            and expected_revision != candidate["localApproval"]["decisionId"]
+        ):
+            raise InventoryError("revision_changed")
+        result = render_candidate(
+            catalog,
+            self.reader,
+            candidate,
+            recipe=recipe,
+            project=project,
+            replay_ports=replay_ports,
+            publication=report["publicationRevision"],
+        )
+        if self.catalog().get("metadata", {}).get("revision") != report["publicationRevision"]:
+            raise InventoryError("publication_revision_mismatch")
         return result
 
     def _review(self):
@@ -334,7 +462,7 @@ class SharedInventory:
         bindings = {
             b.name: Binding.model_validate(b.model_dump(exclude={"name"})) for b in stage.bindings
         }
-        report, classes, rows = _evaluate(self.reader, bindings, inventory)
+        report, classes, rows, _ = _evaluate(self.reader, bindings, inventory)
         changes = []
         for name in sorted(set(bindings) | set(inventory.applied)):
             before = inventory.applied.get(name)
@@ -414,7 +542,7 @@ class SharedInventory:
             if snapshots is not None:
                 inventory.snapshots = list(snapshots)
             bindings = {name: d.binding for name, d in inventory.applied.items()}
-            report, classes, rows = _evaluate(self.reader, bindings, inventory)
+            report, classes, rows, _ = _evaluate(self.reader, bindings, inventory)
         except (InventoryError, ValueError, KeyError, TypeError, AttributeError):
             self.maps.replace(self.maps.prepare(CATALOG, catalog_obj, _publication([], {})))
             raise

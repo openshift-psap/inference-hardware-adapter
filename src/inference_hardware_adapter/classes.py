@@ -147,6 +147,7 @@ def _discover_classes(reader, snapshots, *, retain_retired=False):
     """Return private membership separately; never expose it in the candidate report."""
     membership = {}
     nodes = list_objects(reader, "/api/v1/nodes", labelSelector=PRODUCT)
+    names = {n["metadata"]["uid"]: n["metadata"]["name"] for n in nodes}
     by_uid = index_snapshots(snapshots)
     identities = {node["metadata"]["uid"] for node in nodes}
     retired = by_uid.keys() - identities
@@ -205,7 +206,11 @@ def _discover_classes(reader, snapshots, *, retain_retired=False):
     for signature, group in sorted(groups.items()):
         _, shape, offers, _, _ = group[0]
         members = [r[0] for r in group]
-        membership[signature] = [by_uid[m["uid"]] for m in members if m["uid"] in by_uid]
+        membership[signature] = [
+            dict(by_uid[m["uid"]], compositePairs=sorted(pairs[0].get(names[m["uid"]], [])))
+            for m in members
+            if m["uid"] in by_uid
+        ]
         issues = set().union(*(r[3] for r in group))
         selector = {PRODUCT: shape["product"], "nvidia.com/gpu.count": str(shape["gpusPerNode"])}
         if shape["instanceType"]:

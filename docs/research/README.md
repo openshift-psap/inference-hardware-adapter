@@ -1,8 +1,10 @@
 # Adapter working notes
 
-**Last reviewed: 18 December 2026.** See the [architecture map](../architecture-map.md) for the flows and [roadmap](../architecture-map.md#5-roadmap) for the work order.
+**Last reviewed: 20 December 2026.** See the [architecture map](../architecture-map.md) for the flows and [roadmap](../architecture-map.md#5-roadmap) for the work order.
 
 ## Current handoff
+
+- **Strategy selection:** [Administrator-defined only](../hardware-inventory-contract.md#administrator-defined-strategy-selection). Resolve exactly one applicable approved mapping per class, project and role. On Janus keep shared RoCE plus Multus even when the source uses composite pairs. Report missing or conflicting mappings rather than switching strategies.
 
 - **Infrastructure context:** [Janus alpha 3](janus-helm.md#alpha-3-infrastructure-metadata) published `infrastructure.provider: ibmcloud`, the H200 instance type and guest virtualization metadata. The restricted consumer verified the new catalog before and after refresh. All 19 recipe outcomes, the selector and RDMA mapping stayed unchanged.
 
@@ -17,14 +19,18 @@
 - **Future administrator UI:** The [local class API](../classes.md#class-review-api) and CLI use `review_classes`. `approve_class` and `revoke_class` are library operations exposed through the CLI. HTTP remains read-only.
 - **Catalog screening:** [Shared Janus matching](janus-helm.md#alpha-2-publication) returned identical reviewer and operator reports after the reviewer-only DataScienceCluster list grant: three exact-version suggestions, one older suggestion, three indeterminate and twelve unsupported.
 - **First-stage scope:** [All seven P0 deliverables](../first-stage.md#p0--required-work) are agreed. The first release uses [versioned ConfigMaps](../shared-inventory.md) with distinct editor, publisher and consumer access.
-- **Offline verification:** `shared refresh` never reads or writes `iha-staged`. Tests preserved drafts across refresh, rejected stale reviews, withheld changed bindings, retained unaffected classes and exercised write conflicts. Standard GPU and uniform whole-node shared RoCE are supported in this initial workflow. Per-role overrides and composite publication remain open.
+- **Offline verification:** `shared refresh` never reads or writes `iha-staged`. Tests preserved drafts across refresh, rejected stale reviews, withheld changed bindings, retained unaffected classes and exercised write conflicts. Per-role overrides and live composite publication remain open.
 - **Whole-node decision:** Dedicated whole-node GPU requests exclude similar GPU replicas. Other NIC users are the site’s responsibility. [Read-only comparison](janus-helm.md#whole-node-policy-review) of the same draft returned zero blockers and one advisory with the updated reviewer. No change to RDMA units or the cluster.
-- **Next:** Resolve the approved shared mapping during project-specific recipe review. Distributed entries still report `missing_binding` in catalog screening. Reference network metadata remains a separate input. No active validation or model deployment was run in the alpha 2 window.
+- **Project binding resolver:** [Read-only Janus review](janus-helm.md#project-specific-binding-review) using the working tree and alpha 3 publication resolved all three distributed entries for `kimi-k3`. Source metadata is still missing. Explicit eight-port Kimi-K3 replay matched the Phase 0 target apart from the approved selector additions. No live deployment or approval change.
+- **Composite target:** [Janus read-only inspection and in-memory replay](janus-helm.md#composite-target-replay) verified the working-tree renderer. An approved `compositeRoce` mapping emits the pair resource alone; no adapter-authored component requests, claims or Multus annotations. Live Janus still uses shared RoCE.
+- **Next:** Qualify admission and driver preparation separately in an authorized test window. No automatic strategy selection.
 - **P1-11:** [Recipes belongs inside the ConfigIQ plugin](../first-stage.md#11-recipes-in-configiq) as a left-nav item. Use Yuchen’s v1.4 combined mockup for recipe details and sizing transitions. Keep the future administrator UI separate.
 - **P1-12:** After the [synthetic lifecycle test](janus-helm.md), the [clean Janus installation](janus-helm.md#clean-administrator-install) remains deployed. All 28 authorization checks passed. The GHCR refresh Job preserved the draft. Second-operator rehearsal remains open; the L4 lab is excluded.
 - **P1-13:** The fork-only checkpoint and GHCR image were explicitly approved and published. [Upstream proposals](rhaii-upstream-plan.md) remain local. **Each further push or PR needs separate explicit approval.**
 
 ## Deferred items
+
+- **Auto mode:** Defer strategy ranking, source-allocator preference and automatic fallback. Discovery continues to report all offers. Changing the selected strategy requires administrator review and approval.
 
 - **Assisted hardware remapping:** [Three-way comparison plan](../shared-inventory.md#tracked-follow-up-hardware-replacement). Preserve applied and staged intent when an identity changes; require manual remapping and a fresh approval for now.
 

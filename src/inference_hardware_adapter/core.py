@@ -237,6 +237,10 @@ def match_network(binding, findings):
     )
     match_direct(req, net, findings, binding.required_paths())
     match_rates(req, net, findings)
+    if net.mode == "composite":
+        # bind() writes the pair key once per GPU. The driver owns both
+        # components, claim preparation and interface setup.
+        return {}, []
     resources = {}
     if net.mode == "shared":
         # roles() enforces TP == physical GPU count; live inventory also checks
@@ -389,6 +393,12 @@ def match_pod(pod, key, role, selector, cpu, memory, findings):
     """Shared placement and resource checks for screening and manifest adaptation."""
     if not isinstance(pod.get("containers"), list):
         raise ValueError("Missing serving containers")
+    if MULTUS in pod.get("metadata", {}).get("annotations", {}) or MULTUS in pod.get(
+        "annotations", {}
+    ):
+        findings.add(
+            "unsupported", key, "duplicate_writer", "Pod already selects Multus networks.", role
+        )
     if (
         len(pod["containers"]) != 1
         or pod["containers"][0]["name"] != "main"

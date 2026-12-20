@@ -162,7 +162,7 @@ def inspect_nads(reader, site, findings):
 
 
 def inspect_network_nads(reader, project, net, findings):
-    if not net:
+    if not net or net.mode == "composite":
         return {}, {}
     wanted = {p.nad for p in net.ports if p.nad}
     pins = {}

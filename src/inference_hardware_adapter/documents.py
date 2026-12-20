@@ -17,6 +17,7 @@ from pydantic import (
 )
 
 VERSION = "hardware.inference.openshift.io/v1alpha1"
+PAIR = "composite.dra.io/gpu-nic-pair"
 Slug = Annotated[str, Field(max_length=63, pattern=r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")]
 Label = Annotated[str, Field(max_length=63, pattern=r"^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$")]
 
@@ -96,7 +97,7 @@ class NetworkRequirement(Record):
 class Port(Record):
     slot: Slug
     nad: Slug | None = None
-    interface: Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$")]
+    interface: Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$")] | None = None
     observedMbps: PositiveInt | None = Field(
         default=None, validation_alias=AliasChoices("observedMbps", "speedMbps")
     )
@@ -219,7 +220,7 @@ class DirectEvidence(Record):
 
 class Network(Record):
     gpudirect: DirectEvidence | None = None
-    mode: Literal["shared", "sriov"]
+    mode: Literal["shared", "sriov", "composite"]
     transport: Literal["roce", "ib"]
     allToAll: bool | None = None
     rdma: bool | None = None
@@ -232,6 +233,20 @@ class Network(Record):
 
     @model_validator(mode="after")
     def check_mapping(self):
+        if self.mode == "composite":
+            if (
+                self.resource
+                or self.unitsPerPod
+                or self.allocatableUnits
+                or self.exclusivePorts is not None
+                or self.measurements
+                or any(p.interface or p.nad or p.vfResource for p in self.ports)
+            ):
+                raise ValueError(
+                    "Composite driver owns the component devices and network preparation"
+                )
+        elif any(p.interface is None for p in self.ports):
+            raise ValueError("Multus mappings require interface names")
         nads = {port.nad for port in self.ports}
         if any(m.sourceNad not in nads or m.destinationNad not in nads for m in self.measurements):
             raise ValueError("Measurement refers to a nonparticipating attachment")
@@ -277,6 +292,10 @@ class Site(Record):
 
     @model_validator(mode="after")
     def validate_node(self):
+        if (self.gpuResource == PAIR) != bool(self.network and self.network.mode == "composite"):
+            raise ValueError("Composite allocations require the GPU–NIC pair resource only")
+        if self.gpuResource == PAIR and len(self.network.ports) != self.gpusPerNode:
+            raise ValueError("Expected one composite pair per GPU")
         if self.domainSizes is not None and sum(self.domainSizes) != self.gpusPerNode:
             raise ValueError("Domain sizes must account for every GPU")
         return self

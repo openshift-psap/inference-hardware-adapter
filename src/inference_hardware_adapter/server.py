@@ -8,7 +8,15 @@ from urllib.parse import urlsplit
 from .inventory import InventoryError
 
 
-def handler(evaluate=None, dashboard=None, *, classes=None, matches=None):
+def handler(
+    evaluate=None,
+    dashboard=None,
+    *,
+    classes=None,
+    matches=None,
+    shared_matches=None,
+    shared_render=None,
+):
     root = dashboard.resolve() if dashboard else None
     routes = {}
     if evaluate is not None:
@@ -19,6 +27,10 @@ def handler(evaluate=None, dashboard=None, *, classes=None, matches=None):
         routes["/v1/classes"] = classes
     if matches is not None:
         routes["/v1/classes/matches"] = matches
+    if shared_matches is not None:
+        routes["/v1/shared/matches"] = shared_matches
+    if shared_render is not None:
+        routes["/v1/shared/render"] = shared_render
 
     class ReviewHandler(BaseHTTPRequestHandler):
         def reply(self, status, body, content_type="application/json"):
@@ -42,11 +54,20 @@ def handler(evaluate=None, dashboard=None, *, classes=None, matches=None):
             url = urlsplit(self.path)
             path = url.path
             if path in routes:
-                if path.startswith("/v1/classes") and url.query:
+                if path.startswith(("/v1/classes", "/v1/shared")) and url.query:
                     return self.reply(400, b'{"error":"unexpected_parameters"}')
                 try:
                     body = json.dumps(routes[path](), allow_nan=False).encode()
                 except InventoryError as error:
+                    if path.startswith("/v1/shared/") and str(error) in {
+                        "revision_changed",
+                        "publication_revision_mismatch",
+                        "binding_withheld",
+                        "missing_binding",
+                        "ambiguous_published_binding",
+                        "expected_one_rhoai_3.6_artifact",
+                    }:
+                        return self.reply(409, json.dumps({"error": str(error)}).encode())
                     code = 403 if str(error) == "forbidden" else 503
                     return self.reply(code, b'{"error":"inventory_unavailable"}')
                 except (ValueError, KeyError, IndexError, AttributeError, TypeError):
@@ -69,18 +90,37 @@ def handler(evaluate=None, dashboard=None, *, classes=None, matches=None):
     return ReviewHandler
 
 
-def serve(evaluate=None, port=8765, dashboard=None, *, classes=None, matches=None):
+def serve(
+    evaluate=None,
+    port=8765,
+    dashboard=None,
+    *,
+    classes=None,
+    matches=None,
+    shared_matches=None,
+    shared_render=None,
+):
     if dashboard and not all(
         (dashboard / name).is_file() for name in ("index.html", "preview.js", "catalog.json")
     ):
         raise ValueError("Expected a built dashboard directory")
     with ThreadingHTTPServer(
-        ("127.0.0.1", port), handler(evaluate, dashboard, classes=classes, matches=matches)
+        ("127.0.0.1", port),
+        handler(
+            evaluate,
+            dashboard,
+            classes=classes,
+            matches=matches,
+            shared_matches=shared_matches,
+            shared_render=shared_render,
+        ),
     ) as server:
         for route, provider in (
             ("preview", evaluate),
             ("classes", classes),
             ("classes/matches", matches),
+            ("shared/matches", shared_matches),
+            ("shared/render", shared_render),
         ):
             if provider is not None:
                 print(f"Review API: http://127.0.0.1:{port}/v1/{route}", flush=True)

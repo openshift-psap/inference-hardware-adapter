@@ -128,3 +128,40 @@ snapshots and all 19 recipe outcomes matched the baseline. Repeat review
 reported `unchanged` with no blockers. No new permissions were granted:
 the restricted reviewer and refresh identity used Node provider schemes.
 The CronJob remains suspended. No GPU collection or benchmark was run.
+
+## Project-specific binding review
+
+**20 December 2026 · Read-only.** Used the working-tree resolver with the
+restricted reviewer identity, the live alpha 3 publication, project
+`kimi-k3` and the existing 19-entry export. CLI and loopback HTTP results
+agreed. All three indeterminate distributed entries lost `missing_binding`;
+all still required source network metadata. The exact version and older
+version suggestion counts were unchanged.
+
+For [explicit Kimi-K3 replay](../shared-inventory.md#reviewed-legacy-kimi-k3-replay),
+both roles used eight dedicated GPUs, one shared RDMA unit and eight
+ordered host-device NADs. The reviewed object had 16 changes relative
+to the Playbooks source. Compared with the [Phase 0 target](../../fixtures/kimi-k3/rhoai-3.6/janus-shared-rdma.yaml),
+the only differences were the approved GPU product and count selector
+terms on each role. The rendered YAML parsed back to the HTTP manifest and
+matched its canonical digest. Missing reference speed and coordination of
+other NIC users remained warnings. No Helm upgrade, approval change,
+hardware collection, benchmark or model deployment was performed.
+
+## Composite target replay
+
+**20 December 2026 · Read-only cluster checks, in-memory alternative.**
+Janus's pod admission webhook mapped `composite.dra.io/gpu-nic-pair` to
+`composite-gpu-nic-pair`. Driver configuration referenced `gpu.nvidia.com`
+and `dra.net` with a PCIe-root match. The [reference mutator](https://github.com/openshift-psap/composite-dra-driver/blob/a82213117df0a9f3633d492519233cd43c37cba0/pkg/webhook/mutator.go#L157)
+reads container resource requests. Administrator inspection of the webhook
+and driver configuration is separate from recipe resolution.
+
+The reviewer replayed `compositeRoce` against live offers using private
+copies of the three ConfigMaps, simulating review and publication entirely
+in memory. Kimi-K3 with the reviewed eight-port replay retained eight pair
+units per role. Only namespace and the two node selectors differed from the
+source. No NAD lookup, component device requests, additional claims or
+network annotations were needed. The reference speed warning remained.
+The three live ConfigMaps were unchanged. No pod admission, scheduling,
+device preparation or data transfer was exercised.
