@@ -45,7 +45,7 @@ were idle and the eight RDMA ports active with zero user contexts.
 metric changed from 121 to 126. The captured link names, IPv4 addresses,
 MTUs, operational states, HCA associations, IPv4 policy rules, default route
 and all other captured IPv4 route fields matched baseline. No manual host
-change was made. Review the metric drift before scaling to all eight NICs.
+change was made. The impact on traffic is an [open, deferred question](README.md#deferred-items).
 
 The administrator readback of the approved binding returned `unchanged`
 with no blockers. This demonstrates one driver-managed allocation, not

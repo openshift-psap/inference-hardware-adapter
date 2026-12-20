@@ -9,7 +9,7 @@ The [Janus alpha 4 upgrade](research/janus-helm.md#alpha-4-resolver-upgrade)
 retained the approved shared RoCE mapping for `h200-8-roce`. The
 [project-specific resolver](shared-inventory.md#resolve-an-approved-binding-for-a-recipe)
 passed restricted review after refresh. [One live composite pair](research/janus-composite.md)
-passed admission and device preparation. Review route metric drift before scaling.
+passed admission and device preparation. Multi-pair qualification is next.
 See the [first-stage plan](first-stage.md).
 Bare-metal testing is deferred until the owner confirms test access. See the
 [current working notes](research/README.md#current-handoff) for evidence and limitations.
@@ -254,7 +254,7 @@ flowchart TD
     Shared --> Resolver["🟢 Alpha 4 resolver on Janus: shared RoCE"]
     Resolver --> Composite["🟡 Composite rendering verified in memory"]
     Composite --> Prepare["🟢 Live admission and preparation: one pair"]
-    Prepare --> Scale["🔵 Review route metric drift before multi-pair qualification"]
+    Prepare --> Scale["🔵 Multi-pair qualification"]
     Resolver --> Consumers["🔵 ConfigIQ plugin: Recipes and sizing"]
     Shared --> Chart["🟢 Helm lifecycle and consumer RBAC on Janus"]
     Registry["🟢 GHCR image: anonymous pull verified"] --> Chart
@@ -271,7 +271,7 @@ independently of the [original design phases](distributed-inference-inventory.md
 | Core adapter | 🟢 Python, CLI, local API, compatibility and rendering | Extend [fixture coverage](../fixtures/glm-5.3-flash/rhoai-3.6/README.md) as new hardware is qualified. |
 | RHAII collector | 🟢 [Fork build d25cead](publishing.md#passive-collector) on both Janus VMs using a restricted launcher | Bare-metal comparison awaits owner access. |
 | GPUDirect and active tests | 🟢 [Scoped transfer import](discovery.md#gpu-buffer-validation) verified on Janus | Keep partial evidence scoped; define required paths for future hardware classes. |
-| Fabric and allocation | 🟡 Whole-node shared RoCE validated; [one composite pair prepared live](research/janus-composite.md) | Review connected route metric drift, then qualify multi-pair and per-port SR-IOV separately. Auto selection, other DRA configurations, Topograph and placement optimization are deferred. |
+| Fabric and allocation | 🟡 Whole-node shared RoCE validated; [one composite pair prepared live](research/janus-composite.md) | Qualify multi-pair and per-port SR-IOV separately. See [deferred items](research/README.md#deferred-items) for nonblocking follow-ups. |
 | Hardware classes and approvals | 🟢 [Local hardware approval](classes.md#local-hardware-approval), separate from recipe-binding approval | Keep local decisions separate from shared publication. |
 | Infrastructure context | 🟢 [Provider-qualified SKU](research/janus-helm.md#alpha-3-infrastructure-metadata) published on Janus and verified after refresh | Keep provider-specific reference mappings separate from placement. |
 | Shared inventory | 🟢 [Janus project review](research/janus-helm.md#project-specific-binding-review) verified the applied shared RoCE mapping through CLI and HTTP | Qualify additional administrator-selected strategies. |

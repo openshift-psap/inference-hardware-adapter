@@ -24,12 +24,14 @@
 - **Project binding resolver:** [Read-only Janus review](janus-helm.md#project-specific-binding-review) using the working tree and alpha 3 publication resolved all three distributed entries for `kimi-k3`. Source metadata is still missing. Explicit eight-port Kimi-K3 replay matched the Phase 0 target apart from the approved selector additions. No live deployment or approval change.
 - **Composite target:** [Janus read-only inspection and in-memory replay](janus-helm.md#composite-target-replay) verified the renderer released in alpha 4. An approved `compositeRoce` mapping emits the pair resource alone; no adapter-authored component requests, claims or Multus annotations. Live Janus still uses shared RoCE.
 - **Live composite check:** [One GPU–NIC pair passed](janus-composite.md) on one Janus VM. The webhook generated the claim, the two shadow allocations matched the pair, and the pod saw the expected GPU, NIC and verbs device without a Multus selection. Pod, claims and generated template were removed. The published shared mapping remains unchanged.
-- **Next:** Review the connected IPv4 route metric change (121 → 126) before multi-pair testing. Default route and policy rules matched the baseline. No automatic strategy selection.
+- **Next:** Qualify multiple composite pairs in an authorized test window. No automatic strategy selection.
 - **P1-11:** [Recipes belongs inside the ConfigIQ plugin](../first-stage.md#11-recipes-in-configiq) as a left-nav item. Use Yuchen’s v1.4 combined mockup for recipe details and sizing transitions. Keep the future administrator UI separate.
 - **P1-12:** After the [synthetic lifecycle test](janus-helm.md), the [clean Janus installation](janus-helm.md#clean-administrator-install) remains deployed. All 28 authorization checks passed. The GHCR refresh Job preserved the draft. Second-operator rehearsal remains open; the L4 lab is excluded.
 - **P1-13:** The fork-only checkpoint and GHCR image were explicitly approved and published. [Upstream proposals](rhaii-upstream-plan.md) remain local. **Each further push or PR needs separate explicit approval.**
 
 ## Deferred items
+
+- **Does the route metric matter?** [Janus teardown](janus-composite.md#cleanup-and-limits) changed one connected IPv4 route metric from 121 to 126. Later, check whether this changes path selection or traffic behavior, including when competing routes exist. Not a prerequisite for multi-pair qualification.
 
 - **Auto mode:** Defer strategy ranking, source-allocator preference and automatic fallback. Discovery continues to report all offers. Changing the selected strategy requires administrator review and approval.
 
