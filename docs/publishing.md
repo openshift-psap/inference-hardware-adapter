@@ -1,5 +1,16 @@
 # Publishing the adapter image
 
+## Janus alpha 4 · 20 December 2026
+
+[Run 50674991500](https://github.com/thameem-abbas/inference-hardware-adapter/actions/runs/50674991500)
+published `c2af867` (adapter `0.1.0a4`, chart `0.1.0-alpha.4`). The
+[resolver rollout](research/janus-helm.md#alpha-4-resolver-upgrade) used:
+
+```yaml
+refresh:
+  image: ghcr.io/thameem-abbas/inference-hardware-adapter@sha256:0f97dee690392374d23c9bb836ba867758f272db8bf48c4b6607c3ec8b0ac61b
+```
+
 ## Janus alpha 3 · 18 December 2026
 
 [Run 50372481735](https://github.com/thameem-abbas/inference-hardware-adapter/actions/runs/50372481735)

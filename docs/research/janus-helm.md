@@ -165,3 +165,20 @@ source. No NAD lookup, component device requests, additional claims or
 network annotations were needed. The reference speed warning remained.
 The three live ConfigMaps were unchanged. No pod admission, scheduling,
 device preparation or data transfer was exercised.
+
+## Alpha 4 resolver upgrade
+
+**20 December 2026 · Live.** Upgraded `iha` to Helm revision 4, chart
+`0.1.0-alpha.4`, adapter `0.1.0a4` ([published image](../publishing.md#janus-alpha-4--20-december-2026)).
+The administrator chose to retain `sharedRoce`. Helm preserved the UIDs
+and data of all three inventory ConfigMaps.
+
+A manual refresh on a CPU worker under `restricted-v2` ran the pinned image.
+Stored snapshots, applied decision, staged YAML and consumer catalog were
+unchanged afterward. The CronJob remained suspended. The restricted reviewer
+reproduced the same 19-entry project match report before and after refresh.
+The explicit Kimi-K3 eight-port replay used `shared-roce`; its YAML matched
+the reviewed digest and differed from Phase 0 only by the four GPU selector
+additions. External NIC coordination and unknown reference speed remained
+advisories. No model deployment, hardware collection or composite allocation
+was performed.

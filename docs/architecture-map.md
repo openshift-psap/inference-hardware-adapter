@@ -5,10 +5,10 @@ nodes and allocation offers before recipe selection. Janus yielded one
 two-node H200 candidate. [Catalog matching](classes.md#catalog-wide-matching)
 is available in Python, the CLI and the local API.
 **First-release storage: [versioned ConfigMaps](shared-inventory.md).**
-The [Janus alpha 3 upgrade](research/janus-helm.md#alpha-3-infrastructure-metadata)
-published provider-qualified metadata for `h200-8-roce` without changing
-placement. The [project-specific resolver](shared-inventory.md#resolve-an-approved-binding-for-a-recipe)
-passed read-only Janus review. Composite rendering passed an in-memory
+The [Janus alpha 4 upgrade](research/janus-helm.md#alpha-4-resolver-upgrade)
+retained the approved shared RoCE mapping for `h200-8-roce`. The
+[project-specific resolver](shared-inventory.md#resolve-an-approved-binding-for-a-recipe)
+passed restricted review after refresh. Composite rendering passed an in-memory
 replay; admission and device preparation remain unverified.
 See the [first-stage plan](first-stage.md).
 Bare-metal testing is deferred until the owner confirms test access. See the
@@ -251,7 +251,7 @@ flowchart TD
     Review --> Match["🟢 Catalog-wide hardware screening"]
     Match --> Shared["🟢 Janus class published and refreshed"]
     Shared --> Access["🟢 Editor, reviewer, consumer and refresh RBAC checks"]
-    Shared --> Resolver["🟢 Shared binding resolver"]
+    Shared --> Resolver["🟢 Alpha 4 resolver on Janus: shared RoCE"]
     Resolver --> Composite["🟡 Composite rendering verified in memory"]
     Composite --> Prepare["🔵 Next: verify admission and preparation"]
     Resolver --> Consumers["🔵 ConfigIQ plugin: Recipes and sizing"]
@@ -279,7 +279,7 @@ independently of the [original design phases](distributed-inference-inventory.md
 | Playbooks | 🟡 Local preview consumes adapter output | Complete [reference network metadata](https://github.com/openshift-psap/inference-playbooks/issues/298) and supply recipe content to ConfigIQ. |
 | ConfigIQ | 🟡 [Draft PR](https://github.com/redhat-performance/configiq/pull/396); plugin placement agreed | Add [Recipes](first-stage.md#11-recipes-in-configiq) to the left navigation and connect sizing to approved inventory. |
 | Installation | 🟢 [Janus Helm install](research/janus-helm.md#clean-administrator-install) and manual refresh passed | Repeat the [runbook](first-stage.md#12-janus-installation-rehearsal) with a second operator. |
-| Distribution | 🟢 [Public repository and verified GHCR image](publishing.md) | Janus refresh used the pinned image from `a1b2447`. |
+| Distribution | 🟢 [Public repository and verified GHCR image](publishing.md) | Janus refresh used the pinned image from `c2af867`. |
 | Dashboard | 🔵 Planned | Demonstrate caller-authorized submission and lifecycle handoff. |
 | Upstream adoption | 🔵 [RHAII contribution plan](research/rhaii-upstream-plan.md) | Prepare locally; explicit approval per PR before pushing. Track [adapter transfer review](transfer-review.md) separately. |
 
