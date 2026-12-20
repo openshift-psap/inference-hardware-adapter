@@ -135,7 +135,7 @@ and documented in the RHAII fork under `deploy/inventory/README.md`.
 
 ### Composite preparation test
 
-The [live one-pair check](research/janus-composite.md) used cluster-wide
+The [live composite checks](research/janus-composite.md#multi-pair-results) used cluster-wide
 Node, Pod, ResourceSlice and ResourceClaim reads for idle checks and identity
 matching. It inspected DeviceClasses, the MutatingWebhookConfiguration
 and composite driver Deployment, DaemonSet and ConfigMaps separately.

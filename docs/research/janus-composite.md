@@ -1,8 +1,8 @@
 # Janus · Live composite admission and preparation
 
-**20 December 2026 · One pair passed on one H200 guest.** This follows
+**20 December 2026 · One, two and eight pairs passed on one H200 guest.** This follows
 the [alpha 4 manifest replay](janus-helm.md#composite-target-replay).
-The live check used a temporary Pod in `kimi-k3`, not a model deployment.
+Each live check used a separate temporary Pod in `kimi-k3`, not a model deployment.
 The approved `h200-8-roce` binding remained on shared RoCE.
 
 ## Test and observations
@@ -34,6 +34,42 @@ host networking, custom claim or runtime class was supplied.
 | NIC | `net0` was up with the selected NIC's PCI address, expected IPv4 address and MTU 9000. The GPU and NIC shared the advertised guest PCI root. |
 | RDMA | Matching verbs device exposed; port active, Ethernet, GID index 3 mapped to `net0`, RoCEv2 and the expected IPv4 address. |
 
+## Multi-pair results
+
+After checking that the worker was idle, the same probe ran with two
+pairs, then eight pairs. Each pod requested its pair count in both
+requests and limits, with 100m CPU and 128 MiB requested and a 1 GiB
+memory limit. No additional device keys, claims or Multus selections
+were supplied. The webhook generated one template per pod with one
+`ExactCount: 1` request per pair, and the container referenced each request.
+
+| Pairs requested | Parent claims | GPU shadow claims | NIC shadow claims | Matched GPU and NIC identities | Pod interfaces |
+|---:|---:|---:|---:|---:|---|
+| 1 | 1 | 1 | 1 | 1/1 | `net0` |
+| 2 | 1 | 2 | 2 | 2/2 | `net0`–`net1` |
+| 8 | 1 | 8 | 8 | 8/8 | `net0`–`net7` |
+
+Both multi-pair pods reached Ready. For every pair the two delegated
+devices matched the parent allocation and shared a guest PCI root.
+The visible GPU UUIDs and PCI functions matched the assigned set exactly.
+Each interface was up with its expected PCI function, IPv4 address, MTU
+9000, exposed verbs device and active Ethernet RoCEv2 GID 3. Checks used
+device identities, not an assumed correspondence between GPU and NIC indices.
+
+**Teardown is asynchronous.** After the two-pair pod and its claims were
+gone, the first host read still lacked both moved interfaces. They returned
+without intervention. The published pairs also regained their IPv4
+attributes. Before reusing the worker, verify host links, addresses and
+device offers separately from claim deletion. The eight-pair run checked
+for restoration with a bounded wait.
+
+After both runs the host's captured interface names, IPv4 addresses, MTUs,
+link states, HCA associations, policy rules and default route matched
+baseline. All eight offers were present with IPv4 addresses on each VM.
+No test pods, templates or claims remained. All 16 GPUs were idle at final
+readback. The reviewer reported the existing shared binding active and
+unchanged with zero blockers.
+
 ## Cleanup and limits
 
 The temporary Pod and remaining generated ResourceClaimTemplate were
@@ -47,8 +83,9 @@ MTUs, operational states, HCA associations, IPv4 policy rules, default route
 and all other captured IPv4 route fields matched baseline. No manual host
 change was made. The impact on traffic is an [open, deferred question](README.md#deferred-items).
 
-The administrator readback of the approved binding returned `unchanged`
-with no blockers. This demonstrates one driver-managed allocation, not
-eight-pair or multi-node behavior, cross-provider exclusion, GPUDirect
-transfers, bandwidth or KServe inference. Raw device and network evidence
+The route observation above is from the initial single-pair run. These
+checks demonstrate driver-managed preparation through full-node width on
+one VM. They do not establish simultaneous multi-node behavior, concurrent
+pod isolation, cross-provider exclusion, GPUDirect transfers, bandwidth or
+KServe inference. Raw device and network evidence
 remains private. See [test permissions](../permissions.md#composite-preparation-test).

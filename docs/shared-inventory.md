@@ -129,7 +129,7 @@ The limit mirrors the request; it is not a second allocation. The adapter
 does not add component resources, claim references or a Multus annotation.
 Conflicting writers, missing pairs or a different project withhold rendering.
 See the [Janus in-memory replay](research/janus-helm.md#composite-target-replay)
-and the [live one-pair preparation test](research/janus-composite.md).
+and the [live one-, two- and eight-pair tests](research/janus-composite.md#multi-pair-results).
 
 ## Resolve an approved binding for a recipe
 
