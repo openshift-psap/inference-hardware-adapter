@@ -17,7 +17,7 @@ from .inventory import InventoryError, Kubernetes
 # Temporary dependency until the upstream validator ships passive inventory.
 FORK_REVISION = "d25ceadc667b32919e862f4674b54d4bfd62acfd"
 FORK_IMAGE = (
-    "ghcr.io/thameem-abbas/rhaii-inventory@sha256:"
+    "ghcr.io/openshift-psap/rhaii-inventory@sha256:"
     "d9188e6107aa191180d098d40298a6be644a4e3cefa49c9aecfa0df02f364610"
 )
 

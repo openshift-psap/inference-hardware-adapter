@@ -181,14 +181,15 @@ This [capability snapshot](docs/shared-inventory.md#export-capabilities-for-offl
 excludes drafts, withheld classes and raw device IDs. It is distinct from
 private `--snapshot` input. Re-export after cluster or publication changes.
 
-### Container image
+### Container images
 
 The [adapter image workflow](.github/workflows/adapter-image.yml) tests the
 CLI and chart, then publishes Linux amd64 images to
-`ghcr.io/thameem-abbas/inference-hardware-adapter`. Use the immutable
+[`ghcr.io/openshift-psap/inference-hardware-adapter`](https://github.com/orgs/openshift-psap/packages/container/package/inference-hardware-adapter). Use the immutable
 `refresh.image` reference from the successful Actions run in the
 [Helm chart](deploy/README.md). See [publishing](docs/publishing.md)
-for tag rules and package visibility.
+for tag rules and package visibility. The optional [passive collector](docs/publishing.md#passive-collector)
+uses a separate image, [`ghcr.io/openshift-psap/rhaii-inventory`](https://github.com/orgs/openshift-psap/packages/container/package/rhaii-inventory).
 
 ## Design documents
 

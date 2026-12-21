@@ -13,6 +13,8 @@ passed admission and device preparation in separate pods on one Janus worker.
 The [P0 placement boundary](hardware-inventory-contract.md#placement-boundary)
 includes equality selectors and required node affinity, released in [Alpha 5](publishing.md#alpha-5--20-december-2026)
 and checked by read-only Janus matching and rendering.
+The [adapter and passive collector images](publishing.md) are public packages
+of this repository. Both retain their original verified digests.
 See the [first-stage plan](first-stage.md).
 Bare-metal testing is deferred until the owner confirms test access. See the
 [current working notes](research/README.md#current-handoff) for evidence and limitations.

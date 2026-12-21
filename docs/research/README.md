@@ -4,6 +4,8 @@
 
 ## Current handoff
 
+- **Image publication:** The [transfer run](https://github.com/openshift-psap/inference-hardware-adapter/actions/runs/50716464073) linked both [packages](../publishing.md) to this repository. Anonymous manifest checks under `ghcr.io/openshift-psap` matched the Alpha 5 and RHAII checkpoint digests. Existing deployments retain their installed pins.
+
 - **Recommendation decision:** use [approved structural capacity](../hardware-inventory-contract.md#placement-boundary), never the currently free GPU subset. [Alpha 5](../publishing.md#alpha-5--20-december-2026) adds [capability export and offline matching](../shared-inventory.md#export-capabilities-for-offline-matching). A restricted Janus reviewer exported the approved class with the zone label. All 19 offline entry results and placement pins matched live zone-constrained screening. Tests replayed the file after removing the simulated cluster state. `SharedInventory.match` remains the live comparison path; rendering rechecks current approval. Janus remains on alpha 4.
 
 - **ConfigIQ Recipes:** The local plugin uses `match_snapshot` and a separate optional read-only service for project-scoped review. Chromium exercised selection, disjoint placement, Kimi blockers and checkpoint resolution, GLM source and adapted YAML, and the Recommend sizing URL. Live Janus reviewer reads revalidated the GLM mapping twice. The dashboard proxy, permission checks, dry run and one confirmed create were simulated. No deployment was submitted. Next verify service proxy RBAC, admission and lifecycle handoff on an authorized dashboard. Adapting arbitrary optimized sizing outputs is separate from the checkpoint handoff. No upstream UI acceptance claimed.
