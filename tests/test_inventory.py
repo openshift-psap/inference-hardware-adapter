@@ -14,6 +14,7 @@ from inference_hardware_adapter import (
     inventory_document,
     load_yaml,
     match_catalog,
+    match_snapshot,
     review_classes,
     revoke_class,
 )
@@ -1711,6 +1712,108 @@ def test_shared_reference_must_match_participating_ports(approved_roce):
             assert screen["decision"] == "compatible_with_warnings"
             assert "network_speed_below_reference" in {r["code"] for r in screen["reasons"]}
             assert "manifest" in review
+
+
+def test_exported_capabilities_match_without_live_state(approved_roce):
+    service, data, args, objects, calls = approved_roce
+    _zones(service.reader)
+    service.reader.nodes[0]["metadata"]["labels"]["reserved"] = ""
+    service.reader.outside = [dict(metadata=dict(uid="private-outside", labels={ZONE: "a"}))]
+    objects["iha-staged"]["data"]["bindings.yaml"] = "invalid: ["
+    snapshot = service.export_capabilities(include_labels=[ZONE, "reserved"])
+    text = yaml.safe_dump(snapshot)
+    for private in (
+        "private-",
+        "nad:",
+        "kubernetes.io/hostname",
+        "providerID",
+        "compositePairs",
+        "pciAddress",
+    ):
+        assert private not in text
+    assert load_yaml(text.encode()) == snapshot
+    options = dict(project=args["project"], required_affinity=_required([_expr(ZONE, "In", "a")]))
+    expected = service.match(data, **options)
+    service.reader.nodes.clear()
+    service.reader.release = "forbidden"
+    objects.clear()
+    calls.clear()
+    result = match_snapshot(data, snapshot, **options)
+    assert result["classes"] == expected["classes"]
+    assert result["rhoai"] == expected["rhoai"]
+    assert result["publicationRevision"] == expected["publicationRevision"]
+    multi, single = result["classes"][0]["entries"]
+    assert multi["decision"] == "incompatible"
+    assert single["reasons"][0]["code"] == "selector_partial_overlap"
+    assert not calls
+    for rule in (
+        _required([_expr("uncaptured", "DoesNotExist")]),
+        _required([_expr("uncaptured", "NotIn", "a")]),
+    ):
+        single = match_snapshot(data, snapshot, required_affinity=rule)["classes"][0]["entries"][1]
+        assert single["decision"] == "indeterminate"
+        assert single["reasons"][0]["code"] == "selector_unresolved"
+    snapshot["classes"][0]["members"].pop()
+    with pytest.raises(ValueError, match="revision mismatch"):
+        match_snapshot(data, snapshot)
+
+
+def test_capability_export_requires_verified_membership(approved_roce):
+    service, _, _, _, _ = approved_roce
+    with pytest.raises(ValueError, match="Hostname"):
+        service.export_capabilities(include_labels=["kubernetes.io/hostname"])
+    service.reader.deny_labels = True
+    with pytest.raises(InventoryError, match="snapshot_membership_changed"):
+        service.export_capabilities()
+    service.reader.nads[0]["metadata"]["uid"] = "changed"
+    assert service.export_capabilities()["classes"] == []
+
+
+def test_offline_capabilities_cli(approved_roce, monkeypatch, tmp_path, capsys):
+    from inference_hardware_adapter import cli, server
+
+    service, data, args, _, _ = approved_roce
+    _zones(service.reader)
+    monkeypatch.setattr(cli, "Kubernetes", lambda *_: service.reader)
+    assert (
+        cli.main(
+            [
+                "shared",
+                "export",
+                "--kubeconfig",
+                "fake",
+                "--namespace",
+                "test",
+                "--include-label",
+                ZONE,
+            ]
+        )
+        == 0
+    )
+    path = tmp_path / "capabilities.yaml"
+    path.write_text(capsys.readouterr().out)
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps(data))
+    monkeypatch.setattr(cli, "Kubernetes", lambda *_: pytest.fail("unexpected cluster access"))
+    flags = [
+        "--capabilities",
+        str(path),
+        "--catalog",
+        str(catalog),
+        "--project",
+        args["project"],
+        "--node-selector",
+        ZONE + "=b",
+    ]
+    assert cli.main(["shared", "match", *flags, "--format", "json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["classes"][0]["entries"][1]["placement"]["aggregate"]["eligibleNodes"] == 1
+    routes = {}
+    monkeypatch.setattr(server, "serve", lambda **kwargs: routes.update(kwargs))
+    assert cli.main(["shared", "serve", *flags]) == 0
+    assert routes["shared_matches"]() == result and "shared_render" not in routes
+    with pytest.raises(SystemExit):
+        cli.main(["shared", "render", *flags])
 
 
 def test_shared_cli_yaml_and_http_results(approved_roce, monkeypatch, tmp_path, capsys):

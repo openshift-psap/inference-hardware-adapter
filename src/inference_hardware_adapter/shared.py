@@ -4,13 +4,14 @@ from datetime import datetime, timezone
 import json
 import re
 import subprocess
-from typing import Annotated, Literal
+from typing import Literal
 
 from pydantic import Field, model_validator
 import yaml
 
 from .classes import _discover_classes
 from .catalog import _screen, render_candidate
+from .capabilities import export_capabilities
 from .class_review import class_blockers
 from .core import SHARED_NIC_ADVISORY, Findings, digest
 from .documents import (
@@ -18,6 +19,7 @@ from .documents import (
     VERSION,
     Label,
     Network,
+    Pin,
     Record,
     Resource,
     Slug,
@@ -28,7 +30,6 @@ from .inventory import InventoryError, inspect_network_nads, pci_address
 from .infrastructure import Infrastructure, Provider
 from .placement import Placement
 
-Pin = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 INVENTORY = ("iha-inventory", "inventory.yaml")
 STAGE = ("iha-staged", "bindings.yaml")
 CATALOG = ("iha-catalog", "catalog.yaml")
@@ -407,6 +408,7 @@ class SharedInventory:
                 dict(
                     candidate,
                     nodeType=name,
+                    infrastructure=entry.get("infrastructure"),
                     approvedNetwork=networks.get(name),
                     networkProject=fabric.project if fabric else None,
                     approvalBlockers=[],
@@ -421,6 +423,11 @@ class SharedInventory:
         report["withheld"] = sorted(set(bindings) - {c["nodeType"] for c in current})
         report["publicationRevision"] = published.get("metadata", {}).get("revision")
         return report
+
+    def export_capabilities(self, *, include_labels=()):
+        """Capture verified published capabilities for disconnected recommendation."""
+        placement = Placement(self.reader)
+        return export_capabilities(self._current(placement), placement, include_labels)
 
     def match(
         self,

@@ -17,6 +17,7 @@ from pydantic import (
 )
 
 VERSION = "hardware.inference.openshift.io/v1alpha1"
+Pin = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 PAIR = "composite.dra.io/gpu-nic-pair"
 Slug = Annotated[str, Field(max_length=63, pattern=r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")]
 Label = Annotated[str, Field(max_length=63, pattern=r"^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$")]

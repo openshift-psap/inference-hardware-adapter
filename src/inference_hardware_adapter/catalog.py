@@ -389,7 +389,7 @@ def _screen(catalog, reader, report, *, placement, project=None):
     ):
         raise ValueError("Expected unique catalog entry identifiers")
     installed = (
-        discover_rhoai(reader)
+        (report["rhoai"] if reader is None else discover_rhoai(reader))
         if any(e["identity"][2] == "rhoai" for e in entries)
         else {"state": "not_applicable"}
     )

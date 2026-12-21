@@ -7,6 +7,12 @@ proxy. No component here needs cluster-admin for ordinary inventory reads.
 
 ## Adapter and Playbooks preview
 
+[Capability export](shared-inventory.md#export-capabilities-for-offline-matching)
+uses the shared reviewer reads, including unfiltered Node list for placement
+and DataScienceCluster discovery for platform evidence. It writes no cluster
+objects. Offline `match` and match-only `serve` require only local read access
+to the capability file and recipe catalog, with no Kubernetes permissions.
+
 Resolving additional [placement terms](shared-inventory.md#narrow-placement)
 uses one additional paginated, unfiltered core `nodes` **list** per review
 or catalog screen, shared across its entries. This distinguishes partial

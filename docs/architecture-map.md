@@ -51,7 +51,9 @@ flowchart TB
     ClassReview -->|Decision status| ClassAPI
     ClassReview --> MatchCatalog["🟢 Catalog-wide hardware screening"]
     Classes --> Shared["🟢 Shared inventory<br/>Janus class published"]
-    Shared --> MatchCatalog
+    Shared -->|Reviewer export| Snapshot["🟢 Portable approved capabilities"]
+    Snapshot -->|Offline suggestions| MatchCatalog
+    Shared -->|Live review| MatchCatalog
     Shared -.-> CI
     PB --> MatchCatalog
     DSC["⚪ Ready DataScienceCluster release"] --> Rank["🟢 Exact versions first<br/>Older minor versions with warnings"]
@@ -174,6 +176,17 @@ publication survived an on-cluster refresh without changing the draft.
 
 ## 3. Compatibility and adaptation
 
+**Decision:** for the selected model, suggest recipes that fit
+[approved hardware capabilities and placement](hardware-inventory-contract.md#placement-boundary),
+independent of current GPU use. Defer SLO-based filtering and ranking until
+the catalog has enough comparable recipes. Hardware fit alone does not
+establish that a recipe meets a latency or throughput target.
+[Exported snapshots](shared-inventory.md#export-capabilities-for-offline-matching)
+support offline matching in the working tree. All 19 Janus entry results
+matched live screening, including placement pins. Rendering revalidates
+live. Next, connect offline suggestions to ConfigIQ Recipes. See the
+[handoff](research/README.md#current-handoff).
+
 ```mermaid
 flowchart TB
     Recipe["Pinned recipe and hardware requirements"] --> Checks
@@ -261,8 +274,9 @@ flowchart TD
     Shared --> Resolver["🟢 Alpha 4 resolver on Janus: shared RoCE"]
     Resolver --> Composite["🟡 Composite rendering verified in memory"]
     Composite --> Prepare["🟢 Live admission and preparation: 1, 2 and 8 pairs"]
-    Prepare --> Scale["🔵 Concurrent and multi-node qualification"]
-    Resolver --> Consumers["🔵 ConfigIQ plugin: Recipes and sizing"]
+    Prepare --> Scale["🟡 Concurrent claims verified; isolation and multi-node open"]
+    Resolver --> Export["🟢 Local snapshot export and offline matching"]
+    Export -.-> Consumers["🔵 ConfigIQ plugin: Recipes and sizing"]
     Shared --> Chart["🟢 Helm lifecycle and consumer RBAC on Janus"]
     Registry["🟢 GHCR image: anonymous pull verified"] --> Chart
     Chart --> Install["🟢 Clean installation and CPU-only refresh"]
@@ -278,7 +292,7 @@ independently of the [original design phases](distributed-inference-inventory.md
 | Core adapter | 🟢 Python, CLI, local API, compatibility and rendering | Extend [fixture coverage](../fixtures/glm-5.3-flash/rhoai-3.6/README.md) as new hardware is qualified. |
 | RHAII collector | 🟢 [Fork build d25cead](publishing.md#passive-collector) on both Janus VMs using a restricted launcher | Bare-metal comparison awaits owner access. |
 | GPUDirect and active tests | 🟢 [Scoped transfer import](discovery.md#gpu-buffer-validation) verified on Janus | Keep partial evidence scoped; define required paths for future hardware classes. |
-| Fabric and allocation | 🟡 Whole-node shared RoCE validated; [1, 2 and 8 composite pairs prepared live](research/janus-composite.md#multi-pair-results) | Concurrent pods, multi-node preparation and per-port SR-IOV remain separate checks. |
+| Fabric and allocation | 🟡 Whole-node shared RoCE validated; [four concurrent two-pair allocations](research/janus-composite.md#concurrent-allocation) verified at claim level | In-pod isolation, independent reuse, multi-node preparation and per-port SR-IOV remain open. |
 | Hardware classes and approvals | 🟢 [Local hardware approval](classes.md#local-hardware-approval), separate from recipe-binding approval | Keep local decisions separate from shared publication. |
 | P0 placement | 🟢 [Selector and required label affinity intersection](shared-inventory.md#narrow-placement) checked read-only against Janus from the working tree | Carry the placement pin into dashboard review. Preferred affinity, field matching, pod affinity and P/D stay deferred. |
 | Infrastructure context | 🟢 [Provider-qualified SKU](research/janus-helm.md#alpha-3-infrastructure-metadata) published on Janus and verified after refresh | Keep provider-specific reference mappings separate from placement. |

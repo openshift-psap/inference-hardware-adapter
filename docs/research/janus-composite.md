@@ -70,6 +70,24 @@ No test pods, templates or claims remained. All 16 GPUs were idle at final
 readback. The reviewer reported the existing shared binding active and
 unchanged with zero blockers.
 
+## Concurrent allocation
+
+Four two-pair pods reached Ready on one worker. The saved 20 claims
+showed four parent allocations and 16 matching delegated devices, with
+eight distinct GPUs and eight distinct NICs paired by guest PCI root.
+The verification harness failed on a missing PCI normalization helper
+before completing in-pod checks. Independent teardown and reuse were
+not exercised.
+
+Cleanup removed the test pods, templates and claims. Both workers had
+eight idle GPUs and eight active ports with zero user RDMA contexts.
+On the test worker all eight host interface names changed. Comparing
+by PCI function, the HCA, IPv4 address, MTU and link state matched;
+the only changed composite offer attribute was `nic/ifName`. The eight
+approved host-device attachments use PCI addresses. Reviewer readback
+reported the binding unchanged with no blockers. Further testing paused;
+this does not establish in-pod isolation or exact host restoration.
+
 ## Cleanup and limits
 
 The temporary Pod and remaining generated ResourceClaimTemplate were

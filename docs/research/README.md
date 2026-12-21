@@ -4,6 +4,8 @@
 
 ## Current handoff
 
+- **Recommendation decision:** use [approved structural capacity](../hardware-inventory-contract.md#placement-boundary), never the currently free GPU subset. The working tree adds [capability export and offline matching](../shared-inventory.md#export-capabilities-for-offline-matching). A restricted Janus reviewer exported the approved class with the zone label. All 19 offline entry results and placement pins matched live zone-constrained screening. Tests replayed the file after removing the simulated cluster state. `SharedInventory.match` remains the live comparison path; rendering rechecks current approval. Next, connect `match_snapshot` to ConfigIQ Recipes. This is not in the installed alpha 4 image.
+
 - **Required node affinity:** The local [placement resolver](../shared-inventory.md#narrow-placement) supports all six label operators, AND within terms and OR across terms, with at most 256 combined terms per role. The Janus v1alpha2 schema exposes required affinity on both templates. Read-only reviewer matching and pinned Kimi-K3 replay with overlapping OR branches and separate role constraints retained the approved selector and one eligible node per role. Assigning both roles to one host returned `insufficient_nodes`. No workload was submitted. Carry the placement pin into dashboard review.
 
 - **P0 placement:** [Approved selectors are the boundary](../hardware-inventory-contract.md#placement-boundary). The working-tree resolver ANDs recipe, common and role-specific terms. Read-only Janus checks with the reviewer identity preserved product/count/instance labels for a zone restriction. Kimi-K3 PP2 failed on one eligible host, passed with separate leader and worker hosts, and rejected an absent zone. Tests cover partial overlap, separate classes, denied evidence and a same-count membership swap invalidating the placement pin. The cluster and published binding were not changed.
@@ -28,12 +30,14 @@
 - **Project binding resolver:** [Read-only Janus review](janus-helm.md#project-specific-binding-review) using the working tree and alpha 3 publication resolved all three distributed entries for `kimi-k3`. Source metadata is still missing. Explicit eight-port Kimi-K3 replay matched the Phase 0 target apart from the approved selector additions. No live deployment or approval change.
 - **Composite target:** [Janus read-only inspection and in-memory replay](janus-helm.md#composite-target-replay) verified the renderer released in alpha 4. An approved `compositeRoce` mapping emits the pair resource alone; no adapter-authored component requests, claims or Multus annotations. Live Janus still uses shared RoCE.
 - **Live composite checks:** [One, two and eight pairs passed](janus-composite.md#multi-pair-results) in separate pods on one Janus VM. All endpoints and shadow allocations matched. The two-pair cleanup showed that host interfaces and complete offers can return after claims disappear. Confirm both before reusing the worker. All probe resources were removed; the approved shared mapping remains active.
-- **Next:** Concurrent pod isolation and multi-node preparation remain untested. Keep the administrator-selected strategy; no automatic switching.
+- **Composite qualification paused:** [Concurrent claims](janus-composite.md#concurrent-allocation) matched eight distinct pairs. Host interface names changed after cleanup. In-pod isolation, independent reuse and multi-node preparation remain open. Keep the administrator-selected strategy; no automatic switching.
 - **P1-11:** [Recipes belongs inside the ConfigIQ plugin](../first-stage.md#11-recipes-in-configiq) as a left-nav item. Use Yuchen’s v1.4 combined mockup for recipe details and sizing transitions. Keep the future administrator UI separate.
 - **P1-12:** After the [synthetic lifecycle test](janus-helm.md), the [clean Janus installation](janus-helm.md#clean-administrator-install) remains deployed. All 28 authorization checks passed. The GHCR refresh Job preserved the draft. Second-operator rehearsal remains open; the L4 lab is excluded.
 - **P1-13:** The fork-only checkpoint and GHCR image were explicitly approved and published. [Upstream proposals](rhaii-upstream-plan.md) remain local. **Each further push or PR needs separate explicit approval.**
 
 ## Deferred items
+
+- **SLO-based recipe matching:** The catalog has too few comparable recipes to filter or rank by service-level objectives. For now, suggest recipes for the selected model by approved hardware capability and placement. ConfigIQ can still collect SLOs for custom sizing. Revisit matching when multiple recipes have comparable performance evidence for the same model and workload.
 
 - **Placement extensions:** preferred affinity, `matchFields`, pod affinity, automatic discovery of project admission defaults and prefill/decode role resolution. Equality and required label affinity apply to aggregate and PP2 leader/worker layouts.
 

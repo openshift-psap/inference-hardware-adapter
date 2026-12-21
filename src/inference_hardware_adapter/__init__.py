@@ -8,6 +8,7 @@ from .core import adapt
 from .documents import StaticBinding, load_yaml
 from .inventory import Kubernetes, inventory_document
 from .shared import SharedInventory
+from .capabilities import match_snapshot
 
 __all__ = [
     "ApprovalStore",
@@ -19,6 +20,7 @@ __all__ = [
     "adapt",
     "discover_classes",
     "match_catalog",
+    "match_snapshot",
     "load_yaml",
     "Kubernetes",
     "inventory_document",

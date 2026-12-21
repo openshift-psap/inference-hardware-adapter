@@ -131,6 +131,47 @@ Conflicting writers, missing pairs or a different project withhold rendering.
 See the [Janus in-memory replay](research/janus-helm.md#composite-target-replay)
 and the [live one-, two- and eight-pair tests](research/janus-composite.md#multi-pair-results).
 
+## Export capabilities for offline matching
+
+Run the export once with reviewer access to the inventory namespace.
+The `shared` helper above supplies cluster arguments. Use `adapter shared`
+directly for offline commands so no credentials or namespace are passed.
+
+```sh
+umask 077
+shared export --include-label topology.kubernetes.io/zone > capabilities.yaml
+
+CATALOG="$PLAYBOOKS/.build/site/catalog.json"
+adapter shared match --capabilities capabilities.yaml \
+  --catalog "$CATALOG" --project kimi-k3
+adapter shared serve --capabilities capabilities.yaml \
+  --catalog "$CATALOG" --project kimi-k3
+```
+
+YAML is the default; `--format json` also works. In Python, call
+`service.export_capabilities(include_labels=["topology.kubernetes.io/zone"])`
+and pass the resulting dictionary to `match_snapshot(catalog, snapshot, project="kimi-k3")`.
+Offline `serve` exposes only `GET /v1/shared/matches`. It loads its inputs
+at startup. No Kubernetes client or cluster connection is required.
+
+`HardwareCapabilitySnapshot` captures verified published classes, hardware
+shape, per-member CPU and memory, approved project and network mode, port
+rates, placement evidence, platform version and review pins. It excludes
+drafts, withheld classes, raw node and device IDs, NAD names and credentials.
+Members use hashed UID tokens. It contains no free GPU count or running jobs.
+The private collector files used by `refresh --snapshot` are a different format.
+
+Selector keys are included automatically. Repeat `--include-label KEY` for
+other site-approved placement keys. Their values appear in the file, including
+distinct combinations outside approved classes for partial-overlap detection.
+Hostname export is rejected. An uncaptured key yields `selector_unresolved`,
+even with `DoesNotExist` or `NotIn`. Only a captured key can prove absence.
+
+Use a trusted export: `snapshotRevision` detects accidental changes, not
+authorship. Check `capturedAt` and re-export after hardware, publication,
+placement or platform changes. Use live `render` with the selected
+`decisionId` and any `placementRevision` to revalidate before deployment.
+
 ## Resolve an approved binding for a recipe
 
 Use the [administrator-selected strategy](hardware-inventory-contract.md#administrator-defined-strategy-selection)

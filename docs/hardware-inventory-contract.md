@@ -87,6 +87,19 @@ Names are opaque, unique catalog keys. Never parse GPU counts, transport or NIC 
 
 ### Placement boundary
 
+**Recommendation input:** use the last administrator-approved hardware
+snapshot, including the full dedicated GPU shape, topology, node counts
+and approved allocation mappings. Do not subtract running pods or claims,
+or infer a smaller class from devices temporarily in use. Discovery and
+refresh are administrator operations, not prerequisites for each suggestion.
+For example, two approved eight-GPU nodes still fit TP8 × PP2 when both
+are busy. A placement constraint allowing only one of them does not fit.
+If the snapshot lacks evidence for a constraint, report indeterminate.
+Deployment review can check for drift separately; Kubernetes handles
+resource availability at scheduling time. Use a trusted
+[capability export](shared-inventory.md#export-capabilities-for-offline-matching)
+for disconnected searches; it grants no deployment authority.
+
 **P0 invariant:** the administrator selector defines the maximum eligible
 pool. Recipe and caller selectors may narrow it, never expand it. Keep
 the published selector intact; AND the role's original `nodeSelector`,

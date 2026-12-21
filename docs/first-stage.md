@@ -8,6 +8,10 @@ These priorities span several [design phases](distributed-inference-inventory.md
 
 ## P0 · Required work
 
+For the selected model, suggest recipes by approved hardware capability
+and placement. Defer SLO-based filtering and ranking until the catalog
+has enough comparable recipes. This does not change ConfigIQ custom sizing.
+
 **20 December addition · [Placement boundary](hardware-inventory-contract.md#placement-boundary).**
 Before ConfigIQ or dashboard integration, intersect recipe and caller selectors
 and required node affinity with each approved class independently. Verify

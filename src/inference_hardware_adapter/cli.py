@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from .approvals import ApprovalStore, review
 from .catalog import match_catalog
+from .capabilities import match_snapshot
 from .class_review import approve_class, review_classes, revoke_class
 from .core import adapt
 from .documents import StaticBinding, load_yaml
@@ -126,7 +127,8 @@ def shared_cli(argv):
         prog="adapter shared", description="Review and publish versioned ConfigMap bindings."
     )
     parser.add_argument(
-        "action", choices=["review", "refresh", "apply", "catalog", "match", "render", "serve"]
+        "action",
+        choices=["review", "refresh", "apply", "catalog", "export", "match", "render", "serve"],
     )
     parser.add_argument(
         "--catalog", type=Path, help="Trusted Playbooks catalog for match, render or serve"
@@ -138,8 +140,20 @@ def shared_cli(argv):
         "--replay-ports", type=int, help="Reviewed legacy reference port count for this recipe only"
     )
     parser.add_argument("--port", type=int, help="Local review server port (default 8767)")
-    parser.add_argument("--namespace", required=True)
-    parser.add_argument("--kubeconfig", type=Path, required=True)
+    parser.add_argument("--namespace")
+    parser.add_argument("--kubeconfig", type=Path)
+    parser.add_argument(
+        "--capabilities",
+        type=Path,
+        help="Exported capabilities for offline match or match-only serve",
+    )
+    parser.add_argument(
+        "--include-label",
+        action="append",
+        default=[],
+        metavar="KEY",
+        help="Additional placement label to export (repeatable)",
+    )
     parser.add_argument("--client", choices=["oc", "kubectl"], default="oc")
     parser.add_argument(
         "--snapshot",
@@ -158,6 +172,21 @@ def shared_cli(argv):
     )
     args = parser.parse_args(argv)
     constraints = _constraints(parser, args, args.action in ("match", "render", "serve"))
+    if args.capabilities:
+        if args.action not in ("match", "serve") or args.kubeconfig or args.namespace:
+            parser.error("--capabilities requires offline match or serve without cluster arguments")
+        if (
+            args.placement_revision
+            or args.revision
+            or args.recipe
+            or args.node_type
+            or args.replay_ports is not None
+        ):
+            parser.error("Offline snapshots are for matching only")
+    elif not (args.kubeconfig and args.namespace):
+        parser.error("Cluster operations require --namespace and --kubeconfig")
+    if args.include_label and args.action != "export":
+        parser.error("--include-label requires export")
     if args.placement_revision is not None and args.action not in ("render", "serve"):
         parser.error("--placement-revision requires render or serve")
     if args.snapshot and args.action != "refresh":
@@ -168,7 +197,7 @@ def shared_cli(argv):
         parser.error("apply requires --revision")
     if args.port is not None and (args.action != "serve" or not 1 <= args.port <= 65535):
         parser.error("--port requires serve and a valid port")
-    if args.action in ("render", "serve"):
+    if args.action in ("render", "serve") and not args.capabilities:
         if not all((args.recipe, args.node_type, args.project)):
             parser.error("render and serve require --recipe, --node-type and --project")
     elif (
@@ -176,12 +205,24 @@ def shared_cli(argv):
         or args.node_type
         or args.replay_ports is not None
         or (args.revision and args.action != "apply")
-        or (args.project and args.action != "match")
+        or (args.project and args.action not in ("match", "serve"))
     ):
         parser.error("Unexpected shared binding options")
     try:
-        service = SharedInventory(Kubernetes(args.kubeconfig, args.client), args.namespace)
-        if args.action == "refresh":
+        if not args.capabilities:
+            service = SharedInventory(Kubernetes(args.kubeconfig, args.client), args.namespace)
+        if args.capabilities:
+            snapshot = load_yaml(args.capabilities.read_bytes())
+            catalog = json.loads(args.catalog.read_bytes())
+            report = match_snapshot(catalog, snapshot, project=args.project, **constraints)
+            if args.action == "serve":
+                from .server import serve
+
+                serve(port=args.port or 8767, shared_matches=lambda: report)
+                return 0
+        elif args.action == "export":
+            report = service.export_capabilities(include_labels=args.include_label)
+        elif args.action == "refresh":
             snapshots = (
                 [json.loads(p.read_bytes()) for p in args.snapshot] if args.snapshot else None
             )

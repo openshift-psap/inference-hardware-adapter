@@ -147,10 +147,11 @@ class Placement:
             validate_selector(terms)
         self.pools = {}
         self.labels = None
+        self.captured_keys = None
 
     def register(self, selector, members):
         if selector:
-            self.pools[digest(selector)] = {m["uid"]: m for m in members}
+            self.pools[digest(selector)] = {digest(m["uid"]): m for m in members}
 
     def _labels(self):
         # A GPU-only list cannot tell a subset from partial overlap with
@@ -165,11 +166,11 @@ class Placement:
                     if (
                         not isinstance(uid, str)
                         or not uid
-                        or uid in self.labels
+                        or digest(uid) in self.labels
                         or not isinstance(meta["labels"], dict)
                     ):
                         raise ValueError("Incomplete node evidence")
-                    self.labels[uid] = meta["labels"]
+                    self.labels[digest(uid)] = meta["labels"]
             except (InventoryError, KeyError, TypeError, ValueError, AttributeError):
                 self.labels = {}
         return self.labels
@@ -229,7 +230,19 @@ class Placement:
             # No selector or a provable superset: the approved pool is unchanged.
             return {}
         members = self.pools.get(digest(pool))
-        labels = self._labels() if self.reader and members else {}
+        required_keys = {key for terms in constraints.values() for key in terms}
+        required_keys.update(
+            expr["key"]
+            for branches in affinities.values()
+            for branch in branches
+            for expr in branch["matchExpressions"]
+        )
+        complete = self.captured_keys is None or required_keys <= self.captured_keys
+        labels = (
+            self._labels()
+            if complete and members and (self.reader or self.labels is not None)
+            else {}
+        )
         if (
             not labels
             or {uid for uid, row in labels.items() if _matches(row, pool)} != members.keys()
