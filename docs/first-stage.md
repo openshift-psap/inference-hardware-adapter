@@ -70,9 +70,9 @@ defines where users enter it. See also [ConfigIQ design PR #396](https://github.
 Use a project-authorized backend projection, not the local administrator
 API or private snapshots in the browser. The adapter owns matching and
 binding, the dashboard owns submission, and native RHOAI owns lifecycle.
-Confirm the plugin route, backend contract and version-warning presentation
-with ConfigIQ before implementation. Comparison and richer exploration can
-follow the two minimum flows.
+The local plugin uses `/configiq/recipes` with a separate read-only Alpha 5
+service. The dashboard proxy and creation path still require a live
+restricted-user rehearsal. See [working notes](research/README.md#current-handoff).
 
 ## 12. Janus installation rehearsal
 

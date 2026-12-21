@@ -1,5 +1,20 @@
 # Publishing the adapter image
 
+## Alpha 5 · 20 December 2026
+
+The [prerelease](https://github.com/thameem-abbas/inference-hardware-adapter/releases/tag/v0.1.0-alpha.5)
+includes the `0.1.0a5` Python wheel and `0.1.0-alpha.5` Helm chart.
+[Tag run 50700044439](https://github.com/thameem-abbas/inference-hardware-adapter/actions/runs/50700044439)
+published `b3728f9`. Anonymous registry inspection verified the revision
+and image digest. The isolated wheel reproduced the 19-entry Janus
+[offline matching](shared-inventory.md#export-capabilities-for-offline-matching)
+results. This release does not change the existing Janus installation.
+
+```yaml
+refresh:
+  image: ghcr.io/thameem-abbas/inference-hardware-adapter@sha256:ee947ee417940311a4098f416902a52b39b2358eb7dd45849b43c1fd043b3db9
+```
+
 ## Janus alpha 4 · 20 December 2026
 
 [Run 50674991500](https://github.com/thameem-abbas/inference-hardware-adapter/actions/runs/50674991500)

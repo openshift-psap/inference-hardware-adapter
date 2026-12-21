@@ -11,7 +11,7 @@ retained the approved shared RoCE mapping for `h200-8-roce`. The
 passed restricted review after refresh. [One, two and eight composite pairs](research/janus-composite.md#multi-pair-results)
 passed admission and device preparation in separate pods on one Janus worker.
 The [P0 placement boundary](hardware-inventory-contract.md#placement-boundary)
-includes equality selectors and required node affinity, implemented locally
+includes equality selectors and required node affinity, released in [Alpha 5](publishing.md#alpha-5--20-december-2026)
 and checked by read-only Janus matching and rendering.
 See the [first-stage plan](first-stage.md).
 Bare-metal testing is deferred until the owner confirms test access. See the
@@ -182,9 +182,9 @@ independent of current GPU use. Defer SLO-based filtering and ranking until
 the catalog has enough comparable recipes. Hardware fit alone does not
 establish that a recipe meets a latency or throughput target.
 [Exported snapshots](shared-inventory.md#export-capabilities-for-offline-matching)
-support offline matching in the working tree. All 19 Janus entry results
+support offline matching in Alpha 5. All 19 Janus entry results
 matched live screening, including placement pins. Rendering revalidates
-live. Next, connect offline suggestions to ConfigIQ Recipes. See the
+live. The local ConfigIQ Recipes integration uses this split. See the
 [handoff](research/README.md#current-handoff).
 
 ```mermaid
@@ -235,19 +235,19 @@ shared RDMA is not a fallback. Current P/D layouts remain unsupported.
 ```mermaid
 flowchart TB
     subgraph Plugin["ConfigIQ plugin · agreed integration"]
-        Recipes["🔵 Left navigation: Recipes"]
-        Recipes -.-> Choice{"Suitable recipe and user intent?"}
-        Choice -.->|Customize or no recipe| Intent["🔵 Pass model and intent only"]
-        Intent -.-> SLO["🔵 Size and deploy: collect SLOs and optimize"]
+        Snapshot["🟢 Alpha 5 snapshot + Playbooks catalog"] --> Recipes["🟡 Native Recipes page"]
+        Recipes --> Choice{"Suitable recipe and user intent?"}
+        Choice -->|Customize| Intent["🟡 Pass checkpoint to sizing"]
+        Intent --> SLO["🟡 ConfigIQ: collect SLOs and optimize"]
     end
-    Choice -.->|Quick Deploy| PB["🟢 Playbooks: preserve tested recipe"]
+    Choice -->|Quick Deploy| PB["🟢 Playbooks: preserve tested recipe"]
     Ref["🔵 AISimulate SDK reference data"] -.-> SLO
     Pool["🟡 Approved hardware inventory<br/>Local or staged ConfigMaps"] -.-> SLO
     Pool --> Adapter["🟢 Shared adapter: check and bind"]
     PB --> Adapter
     SLO -.-> Adapter
     Adapter --> Preview["🟡 Review manifest and changes"]
-    Preview -.-> Dashboard["🔵 Dashboard submits as caller"]
+    Preview --> Dashboard["🟡 Caller dry run, confirmation and create"]
     Dashboard -.-> Runtime["⚪ RHOAI manages service"]
 ```
 
@@ -276,7 +276,7 @@ flowchart TD
     Composite --> Prepare["🟢 Live admission and preparation: 1, 2 and 8 pairs"]
     Prepare --> Scale["🟡 Concurrent claims verified; isolation and multi-node open"]
     Resolver --> Export["🟢 Local snapshot export and offline matching"]
-    Export -.-> Consumers["🔵 ConfigIQ plugin: Recipes and sizing"]
+    Export --> Consumers["🟡 Local ConfigIQ Recipes and sizing handoff"]
     Shared --> Chart["🟢 Helm lifecycle and consumer RBAC on Janus"]
     Registry["🟢 GHCR image: anonymous pull verified"] --> Chart
     Chart --> Install["🟢 Clean installation and CPU-only refresh"]
@@ -300,10 +300,10 @@ independently of the [original design phases](distributed-inference-inventory.md
 | Catalog matching | 🟢 [Reviewer and operator agree](research/janus-helm.md#alpha-2-publication): 19 entries, three 3.6 suggestions plus one older 3.5 suggestion with a warning | [Cross-version RHOAI manifest adaptation is deferred](research/README.md#deferred-items) pending qualification of each version pair, starting with 3.5 → 3.6. |
 | Administrator UI | 🟡 [Read-only class API](classes.md#class-review-api) displays current decisions and blockers | Future UI decisions should call the same Python services as the CLI. |
 | Playbooks | 🟡 Local preview consumes adapter output | Complete [reference network metadata](https://github.com/openshift-psap/inference-playbooks/issues/298) and supply recipe content to ConfigIQ. |
-| ConfigIQ | 🟡 [Draft PR](https://github.com/redhat-performance/configiq/pull/396); plugin placement agreed | Add [Recipes](first-stage.md#11-recipes-in-configiq) to the left navigation and connect sizing to approved inventory. |
+| ConfigIQ | 🟡 Native [Recipes](first-stage.md#11-recipes-in-configiq) tested locally; [design PR](https://github.com/redhat-performance/configiq/pull/396) is separate | Verify dashboard service proxy access and restricted caller deployment. Connect custom sizing outputs to approved mappings separately. |
 | Installation | 🟢 [Janus Helm install](research/janus-helm.md#clean-administrator-install) and manual refresh passed | Repeat the [runbook](first-stage.md#12-janus-installation-rehearsal) with a second operator. |
 | Distribution | 🟢 [Public repository and verified GHCR image](publishing.md) | Janus refresh used the pinned image from `c2af867`. |
-| Dashboard | 🔵 Planned | Demonstrate caller-authorized submission and lifecycle handoff. |
+| Dashboard | 🟡 Local browser test with simulated dry run and create | Demonstrate live caller-authorized submission and lifecycle handoff. |
 | Upstream adoption | 🔵 [RHAII contribution plan](research/rhaii-upstream-plan.md) | Prepare locally; explicit approval per PR before pushing. Track [adapter transfer review](transfer-review.md) separately. |
 
 ### Keeping this map current
