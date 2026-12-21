@@ -1,10 +1,149 @@
 # Inference hardware adapter
 
-**[Architecture and progress map](docs/architecture-map.md)** · [Discovery flow](docs/architecture-map.md#2-hardware-discovery) · [What’s left](docs/architecture-map.md#5-roadmap)
+Use the Python library, CLI or local HTTP API to discover GPU hardware classes
+on Kubernetes and OpenShift. Operators can review candidates locally or publish
+approved node types for other tools to consume. Neither workflow requires a
+recipe catalog. The adapter does not reserve devices or deploy workloads.
 
-**Python library, CLI and local review API.** The adapter checks a pinned [Inference Playbooks](https://github.com/openshift-psap/inference-playbooks) manifest against a site binding. It works offline by default, with [optional read-only Kubernetes discovery](docs/inventory.md). The Kimi-K3 example reproduces the [manually deployed Janus reference](docs/research/phase-0-janus.md).
+## Current status and next steps
 
-## Container image
+- **Released:** [Alpha 5](docs/publishing.md#alpha-5--20-december-2026) is a
+  prerelease with a Python wheel, Helm chart and container image. It adds
+  capability export, offline matching and placement constraints.
+- **Verified on Janus:** Operators discovered a two-node H200 class and
+  preserved the approved shared RoCE mapping across refreshes. The installed
+  adapter remains on Alpha 4. [Alpha 5 verification](docs/research/README.md#current-handoff)
+  separately confirmed that offline and live results agreed for all 19 entries.
+- **Experimental:** Composite GPU–NIC pairs passed single-worker allocation
+  checks. Isolation, reuse and multi-node operation still need qualification.
+- **Next:** Repeat the Helm installation with a second operator and qualify
+  additional allocation strategies. An administrator UI is planned; today
+  the review API is read-only.
+
+[Architecture map](docs/architecture-map.md) · [Discovery flow](docs/architecture-map.md#2-hardware-discovery) · [Inventory design](docs/hardware-inventory-contract.md) · [Roadmap](docs/architecture-map.md#5-roadmap)
+
+## Discover hardware classes
+
+From the [repository](https://github.com/openshift-psap/inference-hardware-adapter)
+root, use Python 3.11+ and [uv](https://docs.astral.sh/uv/). For cluster
+commands, set `KUBECONFIG` to one file and configure any required proxy.
+These examples use `kubectl`; omit `--client kubectl` to use `oc`.
+
+```sh
+uv sync --locked
+uv run adapter classes discover --kubeconfig "$KUBECONFIG" --client kubectl
+```
+
+[Discovery](docs/classes.md) reads Nodes and allocation offers without
+starting a collector. The YAML `HardwareClassCandidates` report groups
+similar nodes. Check `providerErrors` for incomplete reads and
+`approvalBlockers` before selecting a class. Allocatable resources are
+not free capacity. Use `--format json` for automation.
+
+### Add private node snapshots
+
+If you have [node-bound RHAII snapshots](docs/discovery.md#optional-passive-rhaii-snapshots),
+set `SNAPSHOT` to a trusted node JSON file. Repeat `--snapshot` for additional
+nodes. The first command compares GPU-to-port paths **offline**; the second
+joins topology evidence to live Kubernetes observations.
+
+```sh
+uv run adapter locality --snapshot "$SNAPSHOT" --summary
+uv run adapter classes discover --kubeconfig "$KUBECONFIG" --client kubectl \
+  --snapshot "$SNAPSHOT"
+```
+
+### Approve a class locally
+
+Copy `CLASS_ID` and `REVISION` from the reviewed class's `classId` and
+`revision`. Set `FORM_FACTOR` to the independently verified value (for
+example, `SXM` or `PCIE`). Supply the same snapshot set used for review.
+
+```sh
+uv run adapter classes approve --kubeconfig "$KUBECONFIG" --client kubectl \
+  --snapshot "$SNAPSHOT" --class-id "$CLASS_ID" --revision "$REVISION" \
+  --form-factor "$FORM_FACTOR"
+```
+
+The CLI rechecks the revision and saves a [local hardware decision](docs/classes.md#local-hardware-approval)
+scoped to the kubeconfig path. Keep `decisionId` for revocation. Rediscover
+to check `localApproval.state` after changes. This decision covers hardware
+only; it does not publish a node type or approve networking.
+
+### Integrate the review API
+
+Use the same candidate report in Python:
+
+```python
+import os
+from pathlib import Path
+from inference_hardware_adapter import ApprovalStore, Kubernetes, review_classes
+
+reader = Kubernetes(Path(os.environ["KUBECONFIG"]), executable="kubectl")
+report = review_classes(reader, ApprovalStore(reader.kubeconfig), snapshots=[])
+```
+
+Or start the [loopback review API](docs/classes.md#class-review-api):
+
+```sh
+uv run adapter classes serve --kubeconfig "$KUBECONFIG" --client kubectl --port 8766
+# In another terminal:
+curl -fsS http://127.0.0.1:8766/v1/classes
+```
+
+Each GET refreshes Kubernetes observations. Optional `--snapshot` files
+load at startup. This read-only endpoint includes unapproved candidates;
+use the shared catalog below for approved names and selectors.
+
+## Publish a shared catalog
+
+[Shared publication](docs/shared-inventory.md) is independent of local approvals. Install the
+[Helm chart](deploy/README.md), grant [component permissions](docs/permissions.md)
+and set `NS` to the inventory namespace. The chart seeds three ConfigMaps;
+operators manage their contents outside Helm. `refresh` updates private
+`iha-inventory` and rechecks previously applied bindings without touching
+drafts. Supplying snapshots **replaces the full set**; repeat `--snapshot`
+for every node, or omit it to reuse stored evidence.
+
+```sh
+shared() { uv run adapter shared "$@" --namespace "$NS" --kubeconfig "$KUBECONFIG" --client kubectl; }
+shared refresh --snapshot "$SNAPSHOT"
+shared review
+```
+
+Copy a `classId` from review. Follow the [binding example](docs/shared-inventory.md#operator-workflow)
+to edit `data.bindings.yaml` with a stable name, verified form factor and
+any network declarations. The draft represents the complete desired set:
+removing an entry proposes withdrawal.
+
+```sh
+kubectl --kubeconfig "$KUBECONFIG" -n "$NS" edit configmap iha-staged
+shared review
+```
+
+Inspect changes and blockers. Set `REVIEW_REVISION` to the **top-level**
+`revision` from this review. Apply rejects changed or blocked proposals.
+
+```sh
+shared apply --revision "$REVIEW_REVISION"
+shared catalog
+```
+
+`shared catalog` reads only the published `NodeTypeCatalog` in `iha-catalog`.
+Python callers can use `SharedInventory(reader, namespace).catalog()`.
+For a point-in-time copy with additional placement and hardware evidence,
+run with reviewer access:
+
+```sh
+umask 077
+shared export > capabilities.yaml
+```
+
+This [capability snapshot](docs/shared-inventory.md#export-capabilities-for-offline-matching)
+excludes drafts, withheld classes and raw device IDs. It is distinct from
+private `--snapshot` input. Re-export after cluster or publication changes.
+
+### Container image
 
 The [adapter image workflow](.github/workflows/adapter-image.yml) tests the
 CLI and chart, then publishes Linux amd64 images to
@@ -12,73 +151,6 @@ CLI and chart, then publishes Linux amd64 images to
 `refresh.image` reference from the successful Actions run in the
 [Helm chart](deploy/README.md). See [publishing](docs/publishing.md)
 for tag rules and package visibility.
-
-For passive hardware discovery, `adapter discover --collect-image fork`
-selects the [digest-pinned RHAII fork image](docs/publishing.md#passive-collector).
-See [packaged collection](docs/discovery.md#packaged-collection) for required options.
-
-## Try it locally
-
-From the repository root with [uv](https://docs.astral.sh/uv/):
-
-```sh
-uv sync --locked
-KIMI=fixtures/kimi-k3/rhoai-3.6
-uv run adapter check "$KIMI/reference.yaml" --profile "$KIMI/site.yaml"
-uv run adapter render "$KIMI/reference.yaml" --profile "$KIMI/site.yaml"
-uv run adapter render "$KIMI/reference.yaml" --profile "$KIMI/site.yaml" --format yaml
-uv run pytest -q
-```
-
-`check` prints the class decision. `render` returns JSON with reasons, input digests and, on success, the exact object, its canonical SHA-256 and a field-level diff. `--format yaml` prints only a successful manifest on stdout; reasons go to stderr. There is no deploy command. See [CLI inputs, limits and examples](docs/offline-cli.md).
-
-To inspect the cluster before choosing a recipe, run [hardware class discovery](docs/classes.md):
-
-```sh
-uv run adapter classes discover --kubeconfig "$KUBECONFIG"
-```
-
-The [class review API](docs/classes.md#class-review-api) exposes the same report
-through Python and `GET /v1/classes` for a future administrator UI. Use
-[class approval and revocation](docs/classes.md#local-hardware-approval)
-to record a local hardware decision independently of recipe bindings.
-
-[Screen a Playbooks catalog](docs/classes.md#catalog-wide-matching) against
-currently approved classes with `adapter classes match --catalog PATH` using
-the same kubeconfig and snapshot arguments as discovery.
-
-For multiple operators, [install the Helm chart](deploy/README.md) and use
-[staged ConfigMap publication](docs/shared-inventory.md).
-Edit `iha-staged`, review changes, then apply the reviewed revision. Refresh
-preserves drafts and rechecks only previously applied bindings.
-
-For a specific recipe, use [read-only profile discovery](docs/discovery.md) or opt into [packaged RHAII collection](docs/discovery.md#packaged-collection):
-
-```sh
-uv run adapter discover "$PLAYBOOKS/.build/site/catalog.json" \
-  --recipe glm-5.3-flash-h200-x8-mtp3 --project chat \
-  --kubeconfig "$KUBECONFIG" > candidate.yaml
-```
-
-Inspect a generated candidate or an existing site file before approving its revision:
-
-```sh
-profile=candidate.yaml
-# Read-only: inspect candidates and the revision for administrator review.
-uv run adapter inventory --kubeconfig "$KUBECONFIG" --profile "$profile"
-# Review and save the exact revision locally, then reload the dashboard.
-uv run adapter approve --kubeconfig "$KUBECONFIG" --profile "$profile"
-```
-
-## Planned dashboard experience
-
-The ConfigIQ plugin will host **Recipes** in its left navigation, with
-Inference Playbooks as the recipe source. See the [first-stage plan](docs/first-stage.md).
-
-- **Quick deploy:** preserve a compatible recipe and adapt only site-specific settings.
-- **Size with ConfigIQ:** go straight to sizing when no suitable recipe exists or the user wants to customize. Pass the model and user intent; ask for service-level objectives in ConfigIQ.
-
-Both paths lead to the same manifest review. RHOAI manages the running deployment. The choice depends on recipe fit, not cluster size.
 
 ## Design documents
 
@@ -89,22 +161,102 @@ Both paths lead to the same manifest review. RHOAI manages the running deploymen
 | [Architecture and phases 0–5](docs/distributed-inference-inventory.md) | Provider boundaries, hardware discovery and deployment decisions |
 | [Inventory contract and label matrix](docs/hardware-inventory-contract.md) | Node classes, selectors, administration and proposed deployment profiles |
 | [Draft JSON Schema](docs/hardware-inventory-v1alpha1.schema.json) | `NodeTypeCatalog` and `HardwareInventory` only |
+| [Working notes and research status](docs/research/README.md) | Live evidence, persistent attachments, pending decisions and next checks |
+
+## Inference Playbooks integration
+
+The current recipe matcher and manifest renderer target
+[Inference Playbooks](https://github.com/openshift-psap/inference-playbooks).
+Matching screens recipes against hardware. Rendering checks a pinned
+`LLMInferenceService` against a site binding and preserves serving arguments.
+The [supported shapes](docs/offline-cli.md#static-inputs-and-trust-boundary)
+are single-node tensor parallelism and uniform two-node pipeline parallelism
+with RoCE.
+
+### Review a pinned manifest offline
+
+The bundled Kimi-K3 fixture reproduces the [manually deployed Janus reference](docs/research/phase-0-janus.md)
+without a cluster or a separate checkout:
+
+```sh
+KIMI=fixtures/kimi-k3/rhoai-3.6
+uv run adapter check "$KIMI/reference.yaml" --profile "$KIMI/site.yaml"
+uv run adapter render "$KIMI/reference.yaml" --profile "$KIMI/site.yaml"
+uv run adapter render "$KIMI/reference.yaml" --profile "$KIMI/site.yaml" --format yaml
+uv run pytest -q
+```
+
+`check` prints the class decision. `render` returns JSON with reasons, input digests and, on success, the exact object, its canonical SHA-256 and a field-level diff. `--format yaml` prints only a successful manifest on stdout; reasons go to stderr. There is no deploy command. See [CLI inputs, limits and examples](docs/offline-cli.md).
+
+### Match a built catalog
+
+Set `PLAYBOOKS` to a checkout containing the built site catalog. Choose
+either [locally approved classes](docs/classes.md#catalog-wide-matching)
+with the original snapshots, or the offline capability export from above:
+
+```sh
+CATALOG="$PLAYBOOKS/.build/site/catalog.json"
+uv run adapter classes match --catalog "$CATALOG" --kubeconfig "$KUBECONFIG" \
+  --client kubectl --snapshot "$SNAPSHOT"
+uv run adapter shared match --catalog "$CATALOG" --capabilities capabilities.yaml --project chat
+```
+
+Offline exports support matching only. To render from a published binding,
+use [live shared match and render](docs/shared-inventory.md#resolve-an-approved-binding-for-a-recipe)
+to recheck the approved node type and target project.
+
+### Discover and approve a recipe profile
+
+Use [read-only profile discovery](docs/discovery.md) with `oc` as shown below.
+Optional [packaged RHAII collection](docs/discovery.md#packaged-collection)
+requires additional options and permissions; `--collect-image fork` selects
+the [digest-pinned RHAII fork image](docs/publishing.md#passive-collector).
+
+```sh
+uv run adapter discover "$PLAYBOOKS/.build/site/catalog.json" \
+  --recipe glm-5.3-flash-h200-x8-mtp3 --project chat \
+  --kubeconfig "$KUBECONFIG" > candidate.yaml
+```
+
+Inspect a generated candidate or an existing site file before [approving its binding revision](docs/inventory.md):
+
+```sh
+profile=candidate.yaml
+# Read-only: inspect candidates and the revision for administrator review.
+uv run adapter inventory --kubeconfig "$KUBECONFIG" --profile "$profile"
+# Review and save the exact revision locally, then reload the dashboard.
+uv run adapter approve --kubeconfig "$KUBECONFIG" --profile "$profile"
+```
+
+### Experimental dashboard integration
+
+The draft ConfigIQ plugin on Janus hosts **Recipes** with Inference Playbooks
+as the source. [Dashboard checks](docs/research/README.md#current-handoff)
+covered browsing and live review. Edited deployments, model readiness and
+inference still need verification. The [first-stage plan](docs/first-stage.md)
+defines two paths:
+
+- **Quick deploy:** preserve a compatible recipe and adapt only site-specific settings.
+- **Size with ConfigIQ:** go straight to sizing when no suitable recipe exists or the user wants to customize. Pass the model and user intent; ask for service-level objectives in ConfigIQ.
+
+The plan calls for a common manifest review before RHOAI manages the deployment.
+
+### Fixtures and validation
+
+| Document | Review focus |
+|---|---|
 | [Phase 0: Kimi-K3](docs/phase-0-multi-node-manifests.md) | RHOAI 3.6, two eight-GPU H200 nodes, TP8 × PP2 |
 | [Reference and adapted manifests](fixtures/kimi-k3/rhoai-3.6/README.md) | Manual Janus candidate, reviewed differences and strict dry-run result |
 | [Single-node GLM-5.3-Flash fixture](fixtures/glm-5.3-flash/rhoai-3.6/README.md) | TP8 × one replica, no RDMA, full versus split NVLink domains |
-| [Working notes and research status](docs/research/README.md) | Live evidence, persistent attachments, pending decisions and next checks |
-
-## Initial validation and ownership
-
-Phase 0 passed with a manually adapted manifest. The project is ready for [transfer review](docs/transfer-review.md) with `openshift-psap`. Phase 1 and upstream acceptance of RHAII changes are not transfer prerequisites.
 
 - [x] Review the pinned Kimi-K3 manifest diff, then demonstrate [live inference on Janus](docs/phase-0-multi-node-manifests.md#phase-0-exit-criteria) with whole-node GPU pods and shared RDMA.
 - [ ] Demonstrate a compatible profile, a missing network binding and a customization request. Confirm that a shared RDMA resource count alone cannot establish equivalence to composite GPU–NIC pairs.
 - [ ] Review the catalog and site-binding boundary with both consumer projects. Record known limitations and the tested revisions.
-- [ ] Confirm receiving maintainers and public visibility with `openshift-psap`.
 
-Transfer the repository with its history after validation and acceptance. Update ownership references, remotes and consumer links at that time. See the [first-release scope](docs/distributed-inference-inventory.md#first-release-scope) for the separate product qualification criteria.
+See the [transfer review](docs/transfer-review.md) and [first-release scope](docs/distributed-inference-inventory.md#first-release-scope) for the separate product qualification criteria.
+
+The Playbooks fixtures retain their [upstream MIT notice](fixtures/kimi-k3/rhoai-3.6/LICENSE.playbooks).
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](LICENSE) (`Apache-2.0`). The Playbooks fixtures retain their [upstream MIT notice](fixtures/kimi-k3/rhoai-3.6/LICENSE.playbooks).
+Licensed under the [Apache License, Version 2.0](LICENSE) (`Apache-2.0`).
