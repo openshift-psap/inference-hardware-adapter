@@ -1,6 +1,6 @@
 # Inference hardware adapter · Architecture and progress
 
-**Last reviewed: 20 December 2026.** `adapter classes discover` now groups
+**Last reviewed: 21 December 2026.** `adapter classes discover` now groups
 nodes and allocation offers before recipe selection. Janus yielded one
 two-node H200 candidate. [Catalog matching](classes.md#catalog-wide-matching)
 is available in Python, the CLI and the local API.
@@ -10,11 +10,23 @@ retained the approved shared RoCE mapping for `h200-8-roce`. The
 [project-specific resolver](shared-inventory.md#resolve-an-approved-binding-for-a-recipe)
 passed restricted review after refresh. [One, two and eight composite pairs](research/janus-composite.md#multi-pair-results)
 passed admission and device preparation in separate pods on one Janus worker.
+Composite DRA is a lab integration. Validation status describes observed
+behavior, not RHOAI or OpenShift product support.
 The [P0 placement boundary](hardware-inventory-contract.md#placement-boundary)
 includes equality selectors and required node affinity, released in [Alpha 5](publishing.md#alpha-5--20-december-2026)
 and checked by read-only Janus matching and rendering.
 The [adapter and passive collector images](publishing.md) are public packages
 of this repository. Both retain their original verified digests.
+Janus now uses the Alpha 5 chart with the updated collector pin and the
+organization-hosted ConfigIQ reviewer. [CPU-only checks](research/README.md#current-handoff)
+verified catalog reads and live manifest review. Refresh remains suspended.
+The [enablement guide](enablement.md) covers GPU-only approval and two
+implemented RoCE bindings. [Approval policy](enablement.md#approval-policy):
+adding ordinary network information preserves GPU approvals; adopting
+native or composite DRA requires planned reapproval of affected bindings.
+Selective approval and the composite migration check are locally tested.
+Next rehearse the [Alpha 5 upgrade](shared-inventory.md#upgrading-from-alpha-5).
+Native claim rendering and IB publication remain pending.
 See the [first-stage plan](first-stage.md).
 Bare-metal testing is deferred until the owner confirms test access. See the
 [current working notes](research/README.md#current-handoff) for evidence and limitations.
@@ -92,7 +104,7 @@ dashboard submission path. The adapter itself does not require RHOAI or DRA.
 ```mermaid
 flowchart TD
     Cluster["adapter classes discover"] --> Providers["GPU, shared RDMA, SR-IOV and composite offers"]
-    Providers --> Group["Group equal hardware and offers"]
+    Providers --> Group["Group by GPU and host shape; intersect offers"]
     Group --> Report["Shared Python class report"]
     Report --> CLI["adapter classes discover"]
     Report --> HTTP["GET /v1/classes"]
@@ -159,12 +171,14 @@ flowchart TD
     Review["shared review: compare draft and applied settings"]
     Live["Node, provider and NAD reads"] --> Review
     Private["iha-inventory: snapshots and last applied bindings"] --> Review
-    Review --> Apply{"shared apply: same digest and no blockers?"}
+    Review --> Apply{"Same digest, no blockers and any DRA switch confirmed?"}
     Apply -->|No| Hold["Reject and request fresh review"]
     Apply -->|Yes| Private
     Fresh["shared refresh: live reads and optional new snapshots"] --> Check["Recheck applied settings only"]
     Private --> Check
-    Check -->|Drift| Withhold["Keep settings, withdraw affected entries"]
+    Check -->|Network drift only| GPU["Retain separately approved GPU path"]
+    GPU --> Publish
+    Check -->|GPU drift or no independent approval| Withhold["Keep settings, withdraw affected entries"]
     Check -->|Still approved| Publish["iha-catalog: approved names and selectors"]
     Apply -->|Approved| Publish
     Withhold --> Publish
@@ -204,14 +218,14 @@ flowchart TB
     Pin --> Decision
     Checks --> Network["Distributed: transport, port count,<br/>rates, resources and fabric"]
     Network --> Whole["Shared host-device: all GPUs and approved NADs"]
-    Network --> Pair["Composite: one pair per GPU<br/>Driver prepares GPU and NIC"]
+    Network --> Pair["Composite (lab): one pair per GPU<br/>Driver prepares GPU and NIC"]
     Pair --> Decision
     Whole --> Advisory["Other NIC consumers: site coordination advisory"]
     Advisory --> Decision
     Network --> Direct["Check GPUDirect if required"]
     Network -.-> Partial["🔵 Partial-node prefill or decode"]
     Partial -.-> VF["🔵 SR-IOV: one VF per participating port per pod"]
-    Partial -.-> DRA["🔵 Existing composite resource<br/>composite.dra.io/gpu-nic-pair"]
+    Partial -.-> DRA["🔵 Lab composite resource<br/>composite.dra.io/gpu-nic-pair"]
     GPU --> Decision["Keep all reasons and apply precedence"]
     Capacity --> Decision
     Direct --> Decision

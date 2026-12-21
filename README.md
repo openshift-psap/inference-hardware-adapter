@@ -12,7 +12,8 @@ recipe catalog. The adapter does not reserve devices or deploy workloads.
   capability export, offline matching and placement constraints.
 - **Verified on Janus:** Operators discovered a two-node H200 class and
   preserved the approved shared RoCE mapping across refreshes. The installed
-  adapter remains on Alpha 4. [Alpha 5 verification](docs/research/README.md#current-handoff)
+  chart now uses Alpha 5 with the organization-hosted collector pin.
+  [Alpha 5 verification](docs/research/README.md#current-handoff)
   separately confirmed that offline and live results agreed for all 19 entries.
 - **Experimental:** Composite GPU–NIC pairs passed single-worker allocation
   checks. Isolation, reuse and multi-node operation still need qualification.
@@ -22,13 +23,36 @@ recipe catalog. The adapter does not reserve devices or deploy workloads.
 
 [Architecture map](docs/architecture-map.md) · [Discovery flow](docs/architecture-map.md#2-hardware-discovery) · [Inventory design](docs/hardware-inventory-contract.md) · [Roadmap](docs/architecture-map.md#5-roadmap)
 
+## What do I need to enable?
+
+Start with the devices a pod needs. [The operator guide](docs/enablement.md)
+shows which facts IHA discovers and what an administrator needs to supply.
+
+| Stage | What the pod gets | What to record |
+|---|---|---|
+| 1. GPUs only | Dedicated GPUs through a device plugin | Class, name and verified GPU form factor |
+| 2. Whole-node RDMA | All GPUs on a worker and access to every participating RDMA port | Fabric, project, resource units and ordered Multus attachments for RoCE. InfiniBand discovery is separate from binding support. |
+| 3a. Native Dynamic Resource Allocation (DRA), planned | GPU and NIC requests in one `ResourceClaimTemplate` when placement is coupled | Device classes, selectors and cross-request constraints |
+| 3b. Composite DRA (lab use) | Driver-managed GPU–NIC pairs | Project and fabric for the composite RoCE driver |
+
+The hardware information builds up. The allocation methods are alternatives.
+We use composite DRA extensively in the lab because workloads can request
+GPU–NIC pairs with a single resource key. It is not a product-supported
+path for RHOAI or OpenShift.
+Our [approval policy](docs/enablement.md#approval-policy) treats ordinary
+network information as additive. Moving to DRA requires a planned migration
+and reapproval of affected bindings. If upgrading from Alpha 5, [update
+existing class IDs](docs/shared-inventory.md#upgrading-from-alpha-5)
+before changing network providers.
+
 ## Terminology
 
 **From discovery to publication**
 
 - A **node** is one Kubernetes worker. Discovery groups nodes with the same
-  observed hardware and allocation offers into a [hardware class](docs/classes.md#what-a-candidate-means).
-  `classId` identifies that combination; `revision` also reflects membership and other evidence.
+  GPU and host shape into a [hardware class](docs/classes.md#what-a-candidate-means).
+  `classId` identifies that shape; `revision` also reflects membership and GPU evidence.
+  Allocation offers are checked separately.
 - A **candidate** is a discovery result for review. **Local approval** records
   an operator's decision about a specific class revision and GPU form factor.
   **Shared approval** is separate: an operator reviews and applies staged bindings.

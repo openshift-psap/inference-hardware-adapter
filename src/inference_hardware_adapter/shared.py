@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import Field, model_validator
 import yaml
 
-from .classes import _discover_classes
+from .classes import _discover_classes, composite_pin
 from .catalog import _screen, render_candidate
 from .capabilities import export_capabilities
 from .class_review import class_blockers
@@ -79,12 +79,23 @@ class Stage(Record):
         return self
 
 
-class Decision(Record):
-    binding: Binding
+class Approval(Record):
     revision: Pin
     approvedAt: str
+
+
+class Decision(Approval):
+    binding: Binding
     active: bool
     withheldReasons: list[Label] = Field(default_factory=list)
+    # Only carried forward from an explicitly approved standard GPU binding.
+    gpuApproval: Approval | None = None
+    networkWithheldReasons: list[Label] | None = None
+
+    def published_revision(self):
+        if self.networkWithheldReasons and self.gpuApproval:
+            return self.gpuApproval.revision
+        return self.revision
 
 
 class Inventory(Record):
@@ -275,7 +286,53 @@ def _network_evidence(reader, network, candidate, snapshots, issues):
                 rates.append(rate)
         if rates and len(rates) == len(snapshots):
             by_nad[nad].observedMbps = min(rates)
-    return pins, net
+    # Only the selected policy, resources and participating ports are in scope.
+    evidence = sorted(
+        digest(
+            [
+                row["nodeUID"],
+                row["sharedPools"].get(network.resource),
+                sorted(
+                    (p for p in row["ports"] if pci_address(p.get("bdf")) in devices), key=digest
+                ),
+                row.get("stack"),
+            ]
+        )
+        for row in snapshots
+    )
+    return pins, net, digest([evidence, net.allocatableUnits])
+
+
+def _approved_hardware(candidate, network):
+    """When port inventories differ, use only slots verified on every member."""
+    hardware = candidate["hardware"]
+    if not network or hardware["rdmaPorts"] is not None:
+        return hardware
+    return dict(
+        hardware,
+        rdmaPorts=[
+            dict(layer="Ethernet", state="ACTIVE", observedMbps=p.observedMbps, count=1)
+            for p in network.ports
+        ],
+    )
+
+
+def _binding_data(binding):
+    # Preserve the original serialized shape of Alpha 5 decisions.
+    data = binding.model_dump(exclude={"infrastructure", "compositeRoce"})
+    if binding.compositeRoce:
+        data["compositeRoce"] = binding.compositeRoce.model_dump()
+    if binding.infrastructure:
+        data["infrastructure"] = binding.infrastructure.model_dump()
+    return data
+
+
+def _gpu_revision(name, binding, candidate, *, legacy=False):
+    key = "legacyClassId" if legacy else "classId"
+    revision = "legacyRevision" if legacy else "revision"
+    base = _binding_data(binding)
+    base.update(classId=candidate[key], sharedRoce=None)
+    return digest([name, base, candidate[revision], {}, []])
 
 
 def _evaluate(reader, bindings, inventory, placement=None):
@@ -283,12 +340,18 @@ def _evaluate(reader, bindings, inventory, placement=None):
         reader, inventory.snapshots, retain_retired=True, placement=placement
     )
     classes = {c["classId"]: c for c in report["classes"]}
+    for c in report["classes"]:
+        if "legacyClassId" in c:
+            classes[c["legacyClassId"]] = c
     rows = {}
     networks = {}
     for name, b in sorted(bindings.items()):
         candidate = classes.get(b.classId)
         issues = set()
         pins = {}
+        network_pin = None
+        gpu_revision = None
+        legacy = candidate and b.classId != candidate["classId"]
         if not candidate:
             issues.add("class_missing")
         else:
@@ -297,6 +360,15 @@ def _evaluate(reader, bindings, inventory, placement=None):
                 issues.add("standard_gpu_required")
             if candidate["hardware"]["formFactor"] not in (None, b.formFactor):
                 issues.add("form_factor_conflict")
+            if b.infrastructure:
+                detected = candidate.get("infrastructure")
+                if not detected:
+                    issues.add("unverified_infrastructure_provider")
+                elif detected["provider"] != b.infrastructure.provider:
+                    issues.add("infrastructure_provider_mismatch")
+            snapshots = members[candidate["classId"]]
+            if not issues and not b.compositeRoce:
+                gpu_revision = _gpu_revision(name, b, candidate)
             fabric = b.sharedRoce or b.compositeRoce
             if fabric:
                 if not fabric.allToAll:
@@ -304,29 +376,31 @@ def _evaluate(reader, bindings, inventory, placement=None):
                 if candidate["nodes"] < 2:
                     issues.add("insufficient_nodes")
             if b.compositeRoce:
-                networks[name] = _composite_network(candidate, members[b.classId], issues)
+                networks[name] = _composite_network(candidate, snapshots, issues)
+                network_pin = composite_pin(snapshots)
             elif b.sharedRoce:
                 try:
-                    pins, networks[name] = _network_evidence(
-                        reader, b.sharedRoce, candidate, members[b.classId], issues
+                    pins, networks[name], network_pin = _network_evidence(
+                        reader, b.sharedRoce, candidate, snapshots, issues
                     )
                 except (InventoryError, ValueError, KeyError, TypeError, AttributeError):
                     issues.add("attachment_lookup_failed")
-        # Preserve pre-existing hardware-only approvals and selector-only catalogs.
-        binding_data = b.model_dump(exclude={"infrastructure", "compositeRoce"})
-        if b.compositeRoce:
-            binding_data["compositeRoce"] = b.compositeRoce.model_dump()
-        if b.infrastructure:
-            detected = candidate and candidate.get("infrastructure")
-            if not detected:
-                issues.add("unverified_infrastructure_provider")
-            elif detected["provider"] != b.infrastructure.provider:
-                issues.add("infrastructure_provider_mismatch")
-            binding_data["infrastructure"] = b.infrastructure.model_dump()
-        revision = digest(
-            [name, binding_data, candidate and candidate["revision"], pins, sorted(issues)]
-        )
+        if network_pin and not legacy:
+            pins = [pins, network_pin]
+        evidence = candidate and candidate["legacyRevision" if legacy else "revision"]
+        revision = digest([name, _binding_data(b), evidence, pins, sorted(issues)])
         rows[name] = dict(revision=revision, blockers=sorted(issues))
+        if gpu_revision:
+            rows[name]["gpuRevision"] = gpu_revision
+            old = inventory.applied.get(name)
+            if (
+                old
+                and old.binding.classId == candidate.get("legacyClassId")
+                and old.revision == _gpu_revision(name, b, candidate, legacy=True)
+            ):
+                rows[name]["verifiedLegacyGpu"] = True
+        if legacy:
+            rows[name]["replacementClassId"] = candidate["classId"]
         if b.sharedRoce and not b.sharedRoce.exclusivePorts and not issues:
             rows[name]["warnings"] = [
                 dict(code="external_nic_coordination", message=SHARED_NIC_ADVISORY)
@@ -338,12 +412,49 @@ def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _pool_id(classes, binding):
+    return classes.get(binding.classId, {}).get("classId", binding.classId)
+
+
+def _check_unique_pools(classes, bindings):
+    # Never allow legacy and stable IDs to publish the same devices twice.
+    if len({_pool_id(classes, b) for b in bindings.values()}) != len(bindings):
+        raise InventoryError("ambiguous_published_binding")
+
+
+def _withheld(decision, row):
+    if row["blockers"]:
+        return row["blockers"]
+    if decision.revision != row["revision"]:
+        return ["revision_changed"]
+    return decision.networkWithheldReasons
+
+
+def _gpu_current(decision, row):
+    return (
+        decision.active
+        and decision.binding.sharedRoce is not None
+        and decision.gpuApproval is not None
+        and decision.gpuApproval.revision == row.get("gpuRevision")
+    )
+
+
+def _retain_gpu(before, after, row):
+    if not before or not before.active or not after.sharedRoce:
+        return None
+    if _gpu_current(before, row):
+        return before.gpuApproval
+    if before.revision == row.get("gpuRevision") or row.get("verifiedLegacyGpu"):
+        return Approval(revision=row["gpuRevision"], approvedAt=before.approvedAt)
+    return None
+
+
 def _change(before, after, row):
     if after is None:
         return "remove"
     if before is None:
         return "add"
-    if not before.active:
+    if not before.active or before.networkWithheldReasons:
         return "restore"
     if before.binding != after:
         return "edit"
@@ -361,7 +472,7 @@ def _node_type(name, binding, candidate):
 
 
 def _publication(entries, applied):
-    pins = [(entry.name, applied[entry.name].revision) for entry in entries]
+    pins = [(entry.name, applied[entry.name].published_revision()) for entry in entries]
     return Catalog(nodeTypes=entries, metadata=Publication(revision=digest(pins)))
 
 
@@ -381,45 +492,48 @@ class SharedInventory:
         if names and (
             not set(names) <= inventory.applied.keys()
             or published.get("metadata", {}).get("revision")
-            != digest([(n, inventory.applied[n].revision) for n in names])
+            != digest([(n, inventory.applied[n].published_revision()) for n in names])
         ):
             raise InventoryError("publication_revision_mismatch")
-        if len({inventory.applied[n].binding.classId for n in names}) != len(names):
-            raise InventoryError("ambiguous_published_binding")
         bindings = {name: d.binding for name, d in inventory.applied.items()}
         report, classes, rows, networks = _evaluate(self.reader, bindings, inventory, placement)
+        _check_unique_pools(classes, {n: bindings[n] for n in names})
         current = []
+        network_withheld = {}
         for entry in published["nodeTypes"]:
             name = entry["name"]
             saved = inventory.applied.get(name)
-            if (
-                not saved
-                or not saved.active
-                or rows[name]["blockers"]
-                or saved.revision != rows[name]["revision"]
-            ):
+            if not saved or not saved.active:
                 continue
+            reasons = _withheld(saved, rows[name])
+            if reasons:
+                if not _gpu_current(saved, rows[name]):
+                    continue
+                network_withheld[name] = reasons
             candidate = classes[saved.binding.classId]
             expected = _node_type(name, saved.binding, candidate)
             if expected.model_dump(exclude_none=True) != entry:
                 continue
             fabric = saved.binding.sharedRoce or saved.binding.compositeRoce
+            network = None if reasons else networks.get(name)
             current.append(
                 dict(
                     candidate,
                     nodeType=name,
+                    hardware=_approved_hardware(candidate, network),
                     infrastructure=entry.get("infrastructure"),
-                    approvedNetwork=networks.get(name),
-                    networkProject=fabric.project if fabric else None,
+                    approvedNetwork=network,
+                    networkProject=fabric.project if fabric and not reasons else None,
                     approvalBlockers=[],
                     localApproval=dict(
                         state="approved",
-                        decisionId=saved.revision,
+                        decisionId=saved.gpuApproval.revision if reasons else saved.revision,
                         formFactor=saved.binding.formFactor,
                     ),
                 )
             )
         report["classes"] = current
+        report["networkWithheld"] = network_withheld
         report["withheld"] = sorted(set(bindings) - {c["nodeType"] for c in current})
         report["publicationRevision"] = published.get("metadata", {}).get("revision")
         return report
@@ -446,6 +560,8 @@ class SharedInventory:
         result = _screen(catalog, self.reader, report, project=project, placement=placement)
         result["project"] = project
         result["withheld"] = report["withheld"]
+        if report["networkWithheld"]:
+            result["networkWithheld"] = report["networkWithheld"]
         result["publicationRevision"] = report["publicationRevision"]
         return result
 
@@ -502,20 +618,30 @@ class SharedInventory:
             b.name: Binding.model_validate(b.model_dump(exclude={"name"})) for b in stage.bindings
         }
         report, classes, rows, _ = _evaluate(self.reader, bindings, inventory)
+        _check_unique_pools(classes, bindings)
+        prior_by_pool = {_pool_id(classes, d.binding): d for d in inventory.applied.values()}
         changes = []
         for name in sorted(set(bindings) | set(inventory.applied)):
             before = inventory.applied.get(name)
             after = bindings.get(name)
             row = rows.get(name, {})
-            changes.append(
-                dict(
-                    name=name,
-                    action=_change(before, after, row),
-                    previous=before.model_dump(exclude_none=True) if before else None,
-                    proposed=after.model_dump(exclude_none=True) if after else None,
-                    **row,
-                )
+            change = dict(
+                name=name,
+                action=_change(before, after, row),
+                previous=before.model_dump(exclude_none=True) if before else None,
+                proposed=after.model_dump(exclude_none=True) if after else None,
+                **row,
             )
+            if after:
+                same_pool = prior_by_pool.get(_pool_id(classes, after))
+                if any(
+                    previous and bool(previous.binding.compositeRoce) != bool(after.compositeRoce)
+                    for previous in (before, same_pool)
+                ):
+                    change["draMigration"] = True
+                if _retain_gpu(before, after, row):
+                    change["retainsGpuApproval"] = True
+            changes.append(change)
         review = dict(
             apiVersion=VERSION,
             kind="HardwareBindingReview",
@@ -545,7 +671,8 @@ class SharedInventory:
             if e in prior.nodeTypes
             and e.name in old.applied
             and old.applied[e.name].active
-            and old.applied[e.name].revision == inventory.applied[e.name].revision
+            and old.applied[e.name].published_revision()
+            == inventory.applied[e.name].published_revision()
         ]
         updated = self.maps.prepare(INVENTORY, obj, inventory)
         catalog = self.maps.prepare(CATALOG, catalog_obj, _publication(entries, inventory.applied))
@@ -557,18 +684,26 @@ class SharedInventory:
             self.maps.replace({**interim, "data": catalog["data"]})
         return [e.name for e in entries]
 
-    def apply(self, revision):
+    def apply(self, revision, *, approve_dra_migration=False):
         catalog_obj, _ = self.maps.read(CATALOG)
         obj, inventory, classes, bindings, rows, review = self._review()
         if review["revision"] != revision:
             raise InventoryError("revision_changed")
         if any(r["blockers"] for r in rows.values()):
             raise InventoryError("binding_has_blockers")
+        if not approve_dra_migration and any(c.get("draMigration") for c in review["changes"]):
+            raise InventoryError("dra_migration_requires_reapproval")
         now = _now()
         inventory.applied = {
             name: inventory.applied[name]
             if _change(inventory.applied.get(name), b, rows[name]) == "unchanged"
-            else Decision(binding=b, revision=rows[name]["revision"], approvedAt=now, active=True)
+            else Decision(
+                binding=b,
+                revision=rows[name]["revision"],
+                approvedAt=now,
+                active=True,
+                gpuApproval=_retain_gpu(inventory.applied.get(name), b, rows[name]),
+            )
             for name, b in bindings.items()
         }
         return {"published": self._publish(catalog_obj, obj, inventory, classes)}
@@ -582,18 +717,27 @@ class SharedInventory:
                 inventory.snapshots = list(snapshots)
             bindings = {name: d.binding for name, d in inventory.applied.items()}
             report, classes, rows, _ = _evaluate(self.reader, bindings, inventory)
+            _check_unique_pools(classes, bindings)
         except (InventoryError, ValueError, KeyError, TypeError, AttributeError):
             self.maps.replace(self.maps.prepare(CATALOG, catalog_obj, _publication([], {})))
             raise
         for name, decision in inventory.applied.items():
             row = rows[name]
-            if row["blockers"] or row["revision"] != decision.revision:
+            reasons = _withheld(decision, row)
+            if reasons and _gpu_current(decision, row):
+                decision.networkWithheldReasons = reasons
+            elif reasons:
                 decision.active = False
                 decision.withheldReasons = row["blockers"] or ["revision_changed"]
         inventory.refreshedAt = _now()
         published = self._publish(catalog_obj, obj, inventory, classes)
         return dict(
             published=published,
+            networkWithheld={
+                k: d.networkWithheldReasons
+                for k, d in inventory.applied.items()
+                if d.active and d.networkWithheldReasons
+            },
             withheld=sorted(set(bindings) - set(published)),
             withheldReasons={
                 k: d.withheldReasons for k, d in inventory.applied.items() if not d.active

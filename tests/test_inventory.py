@@ -547,15 +547,41 @@ def test_recipe_independent_alternatives_and_stable_revision(class_inputs):
         discover_classes(reader, rows)
 
 
-def test_class_split_and_selector_closure(class_inputs):
+def test_network_variation_does_not_split_gpu_pool_or_relax_selector_closure(class_inputs):
     reader, rows, slices, states = class_inputs
+    (original,) = discover_classes(reader, rows)["classes"]
     rows[0]["ports"][0]["rateMbps"] = 100000
-    classes = discover_classes(reader, rows)["classes"]
-    assert len(classes) == 2 and all(c["selector"] is None for c in classes)
+    (current,) = discover_classes(reader, rows)["classes"]
+    assert current["selector"] == original["selector"]
+    assert current["revision"] == original["revision"]
+    assert current["hardware"]["rdmaPorts"] is None
+    assert "mixed_rdma_ports" in current["review"]
     reader.nodes[0]["metadata"]["labels"]["nvidia.com/gpu.sharing-strategy"] = "time-slicing"
     report = discover_classes(reader, rows)
     assert report["skipped"] == {"unconfirmed_or_shared_gpu": 1}
     assert report["classes"][0]["selector"] is None
+
+
+def test_local_gpu_consent_survives_partial_network_and_dra_discovery(
+    class_inputs, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    reader, rows, slices, states = class_inputs
+    (c,) = discover_classes(reader, rows)["classes"]
+    store = ApprovalStore(tmp_path / "cluster")
+    approved = approve_class(
+        reader, store, rows, class_id=c["classId"], revision=c["revision"], form_factor="SXM"
+    )
+    slices.pop()
+    states.clear()
+    reader.nodes[0]["status"]["allocatable"].pop("nvidia.com/roce")
+    rows[0]["ports"].clear()
+    rows[0]["stack"] = {"modules": {"mlx5_ib": {"version": "new"}}}
+    (current,) = review_classes(reader, store, rows)["classes"]
+    assert current["localApproval"] == approved
+    assert set(current["allocations"]) == {"devicePlugin"}
+    reader.nodes[0]["status"]["allocatable"].pop("nvidia.com/gpu")
+    assert review_classes(reader, store, rows)["classes"][0]["localApproval"]["state"] == "stale"
 
 
 @pytest.mark.parametrize("case", ["partial", "duplicate", "mismatch", "aggregate", "range"])
@@ -1178,6 +1204,185 @@ def test_shared_stage_is_not_overwritten_or_published_by_refresh(shared_cluster)
     edit([])
     assert other.refresh()["published"] == ["pool-a"]
     assert other.apply(other.review()["revision"]) == {"published": []}
+
+
+def test_alpha5_gpu_approval_can_be_rekeyed_before_network_rollout(shared_cluster):
+    service, rows, _, edit, _ = shared_cluster
+    # Captured with the Alpha 5 implementation against this fixture.
+    old_id = "sha256:f99f75474f41edcd27d2374cbe8d791c1f5bedf0dca35f07e04117c0b92c93c0"
+    old_pin = "sha256:f681fc4c7145be5f84465d47e1fdd23c5733f2236a319ae533a916eb1f3f14f8"
+    (c,) = service.refresh(rows)["classes"]
+    binding = dict(name="pool", classId=old_id, formFactor="SXM")
+    edit([binding])
+    review = service.review()
+    assert review["changes"][0]["revision"] == old_pin
+    service.apply(review["revision"])
+    assert service.export_capabilities()["classes"][0]["decisionId"] == old_pin
+    change = service.review()["changes"][0]
+    assert change["verifiedLegacyGpu"] and change["replacementClassId"] == c["classId"]
+    edit([binding, dict(binding, name="duplicate", classId=c["classId"])])
+    with pytest.raises(InventoryError, match="ambiguous_published_binding"):
+        service.review()
+    edit([dict(binding, classId=c["classId"])])
+    service.apply(service.review()["revision"])
+    rows[0]["ports"].clear()
+    assert service.refresh(rows)["published"] == ["pool"]
+
+
+def test_gpu_approval_survives_rolling_network_enablement_and_nad_drift(shared_cluster):
+    service, rows, objects, edit, _ = shared_cluster
+    nodes = service.reader.nodes
+    for n in nodes:
+        del n["status"]["allocatable"]["nvidia.com/roce"]
+    (c,) = service.refresh([dict(r, ports=[]) for r in rows])["classes"]
+    binding = dict(name="pool", classId=c["classId"], formFactor="SXM")
+    edit([binding])
+    service.apply(service.review()["revision"])
+    original = service.catalog()
+    gpu = service.export_capabilities()["classes"][0]["decisionId"]
+    network = dict(
+        project="kimi-k3",
+        fabricGroup="fabric-a",
+        resource="nvidia.com/roce",
+        unitsPerPod=1,
+        allToAll=True,
+        nads=[n["metadata"]["name"] for n in service.reader.nads],
+    )
+    edit([dict(binding, sharedRoce=network)])
+    nodes[0]["status"]["allocatable"]["nvidia.com/roce"] = "1"
+    report = service.refresh([rows[0], dict(rows[1], ports=[])])
+    assert report["published"] == ["pool"] and service.catalog() == original
+    assert "insufficient_shared_units" in service.review()["changes"][0]["blockers"]
+    with pytest.raises(InventoryError, match="binding_has_blockers"):
+        service.apply(service.review()["revision"])
+    nodes[1]["status"]["allocatable"]["nvidia.com/roce"] = "1"
+    service.refresh(rows)
+    assert service.catalog() == original
+    assert service.export_capabilities()["classes"][0]["network"] is None
+    review = service.review()
+    assert review["changes"][0]["retainsGpuApproval"]
+    service.apply(review["revision"])
+    live = service.export_capabilities()["classes"][0]
+    assert live["network"]["mode"] == "shared" and live["decisionId"] != gpu
+    assert service.review()["changes"][0]["previous"]["gpuApproval"]["revision"] == gpu
+
+    nad = service.reader.nads.pop()
+    data = matching_catalog()
+    args = dict(project="kimi-k3", node_type="pool")
+    assert "manifest" in service.render(data, recipe="single", expected_revision=gpu, **args)
+    multi = data["entries"][0]["identity"][1]
+    assert "manifest" not in service.render(data, recipe=multi, replay_ports=8, **args)
+    with pytest.raises(InventoryError, match="revision_changed"):
+        service.render(data, recipe=multi, expected_revision=live["decisionId"], **args)
+    result = service.refresh()
+    assert result["networkWithheld"]["pool"] and result["published"] == ["pool"]
+    service.reader.nads.append(nad)
+    assert service.refresh()["networkWithheld"]["pool"]
+    assert service.export_capabilities()["classes"][0]["network"] is None
+    assert service.review()["changes"][0]["action"] == "restore"
+    service.apply(service.review()["revision"])
+    assert service.export_capabilities()["classes"][0]["network"]["mode"] == "shared"
+    rows[0]["gpus"][0]["bdf"] = "0000:ff:00.0"
+    assert service.refresh(rows)["withheld"] == ["pool"]
+
+
+def test_dra_cutover_requires_explicit_current_review_and_drops_prior_consent(shared_cluster):
+    service, rows, objects, edit, _ = shared_cluster
+    (c,) = service.refresh(rows)["classes"]
+    base = dict(name="pool", classId=c["classId"], formFactor="SXM")
+    edit([base])
+    service.apply(service.review()["revision"])
+    original = service.catalog()
+    fabric = dict(project="kimi-k3", fabricGroup="fabric-a", allToAll=True)
+    edit([dict(base, name="renamed", compositeRoce=fabric)])
+    review = service.review()
+    assert any(c.get("draMigration") for c in review["changes"])
+    with pytest.raises(InventoryError, match="dra_migration_requires_reapproval"):
+        service.apply(review["revision"])
+    assert service.catalog() == original
+    for node in service.reader.nodes:
+        del node["status"]["allocatable"]["nvidia.com/gpu"]
+    with pytest.raises(InventoryError, match="revision_changed"):
+        service.apply(review["revision"], approve_dra_migration=True)
+    assert service.refresh()["withheld"] == ["pool"]
+    service.apply(service.review()["revision"], approve_dra_migration=True)
+    paired = service.export_capabilities()["classes"][0]
+    assert paired["network"]["mode"] == "composite" and paired["gpuResource"] is None
+    assert "gpuApproval" not in service.review()["changes"][0]["previous"]
+    for node in service.reader.nodes:
+        node["status"]["allocatable"]["nvidia.com/gpu"] = "8"
+    assert service.refresh()["withheld"] == ["renamed"]
+    edit([base])
+    with pytest.raises(InventoryError, match="dra_migration_requires_reapproval"):
+        service.apply(service.review()["revision"])
+    service.apply(service.review()["revision"], approve_dra_migration=True)
+    assert service.export_capabilities()["classes"][0]["network"] is None
+
+
+def test_cli_shared_to_dra_cutover(approved_roce, shared_cluster, monkeypatch, capsys):
+    from inference_hardware_adapter import cli
+
+    service, _, args, _, _ = approved_roce
+    _, _, _, edit, _ = shared_cluster
+    previous = service.review()["changes"][0]["previous"]["binding"]
+    fabric = {k: previous["sharedRoce"][k] for k in ("project", "fabricGroup", "allToAll")}
+    edit(
+        [
+            dict(
+                name=args["node_type"],
+                classId=previous["classId"],
+                formFactor="SXM",
+                compositeRoce=fabric,
+            )
+        ]
+    )
+    monkeypatch.setattr(cli, "Kubernetes", lambda *a: service.reader)
+    flags = ["--kubeconfig", "fake", "--namespace", "test"]
+    assert cli.main(["shared", "review", *flags]) == 0
+    review = yaml.safe_load(capsys.readouterr().out)
+    assert review["changes"][0]["draMigration"]
+    apply = ["shared", "apply", *flags, "--revision", review["revision"]]
+    with pytest.raises(SystemExit):
+        cli.main(apply)
+    assert "dra_migration_requires_reapproval" in capsys.readouterr().err
+    assert service.export_capabilities()["classes"][0]["network"]["mode"] == "shared"
+    assert cli.main([*apply, "--approve-dra-migration"]) == 0
+    assert service.export_capabilities()["classes"][0]["network"]["mode"] == "composite"
+
+
+def test_shared_policy_pin_ignores_unselected_dra_offer_but_checks_resource(
+    shared_cluster, class_inputs
+):
+    service, rows, _, edit, _ = shared_cluster
+    _, _, slices, _ = class_inputs
+    (c,) = service.refresh(rows)["classes"]
+    net = dict(
+        project="kimi-k3",
+        fabricGroup="fabric-a",
+        resource="nvidia.com/roce",
+        unitsPerPod=1,
+        allToAll=True,
+        nads=[n["metadata"]["name"] for n in service.reader.nads],
+    )
+    edit([dict(name="pool", classId=c["classId"], formFactor="SXM", sharedRoce=net)])
+    service.apply(service.review()["revision"])
+    before = service.catalog()
+    slices.pop()
+    rows[0]["ports"].append(dict(rows[0]["ports"][0], bdf="0000:ff:00.0"))
+    assert service.refresh(rows)["published"] == ["pool"]
+    assert service.catalog() == before
+    assert (
+        service.render(
+            matching_catalog(),
+            recipe=matching_catalog()["entries"][0]["identity"][1],
+            node_type="pool",
+            project="kimi-k3",
+            replay_ports=8,
+        )["strategy"]
+        == "shared-roce"
+    )
+    service.reader.pools[0]["selectors"] = {"drivers": ["mlx5_core"]}
+    assert service.refresh()["withheld"] == ["pool"]
 
 
 @pytest.mark.parametrize("attested", [None, False, True])

@@ -43,8 +43,12 @@ def review_classes(reader, store, snapshots=(), *, placement=None):
     report, _ = _discover_classes(reader, snapshots, placement=placement)
     for candidate in report["classes"]:
         record = store.read_class(candidate["classId"])
+        revision = candidate["revision"]
+        if not record and "legacyClassId" in candidate:
+            record = store.read_class(candidate["legacyClassId"])
+            revision = candidate["legacyRevision"]
         candidate["approvalBlockers"] = class_blockers(candidate)
-        candidate["localApproval"] = _summary(record, candidate["revision"])
+        candidate["localApproval"] = _summary(record, revision)
     return report
 
 

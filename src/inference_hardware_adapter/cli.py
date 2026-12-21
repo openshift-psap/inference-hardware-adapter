@@ -165,6 +165,11 @@ def shared_cli(argv):
         "--revision",
         help="Required review revision for apply; optional binding decisionId for render/serve",
     )
+    parser.add_argument(
+        "--approve-dra-migration",
+        action="store_true",
+        help="Confirm the reviewed switch to or from composite DRA (apply only)",
+    )
     parser.add_argument("--format", choices=["yaml", "json"], default="yaml")
     _placement_args(parser)
     parser.add_argument(
@@ -195,6 +200,8 @@ def shared_cli(argv):
         parser.error("--catalog is required for match, render and serve only")
     if args.action == "apply" and not args.revision:
         parser.error("apply requires --revision")
+    if args.approve_dra_migration and args.action != "apply":
+        parser.error("--approve-dra-migration requires apply")
     if args.port is not None and (args.action != "serve" or not 1 <= args.port <= 65535):
         parser.error("--port requires serve and a valid port")
     if args.action in ("render", "serve") and not args.capabilities:
@@ -228,7 +235,7 @@ def shared_cli(argv):
             )
             report = service.refresh(snapshots)
         elif args.action == "apply":
-            report = service.apply(args.revision)
+            report = service.apply(args.revision, approve_dra_migration=args.approve_dra_migration)
         elif args.action == "catalog":
             report = service.catalog()
         elif args.catalog:

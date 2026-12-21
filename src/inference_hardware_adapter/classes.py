@@ -2,12 +2,13 @@
 
 from collections import Counter, defaultdict
 import re
+from typing import NamedTuple
 
 from .core import digest
 from .discovery import GPU, INSTANCE, PRODUCT
 from .documents import VERSION
 from .infrastructure import cluster_provider, describe_infrastructure, node_provider
-from .inventory import InventoryError, list_objects, node_facts, shared_pools
+from .inventory import InventoryError, list_objects, node_facts, pci_address, shared_pools
 from .offers import SLICES, STATES, composite_offer, composite_pools, sriov_offer
 from .snapshots import _domains, index_snapshots
 
@@ -138,6 +139,68 @@ def _snapshot_pin(snapshot):
     )
 
 
+def _gpu_pin(snapshot):
+    """Keep GPU identity, topology and driver evidence independent of NIC rollout."""
+    if not snapshot:
+        return None
+    stack = snapshot.get("stack") or {}
+    return digest(
+        [
+            snapshot["scope"],
+            snapshot.get("collectorVersion"),
+            snapshot.get("collectorImage"),
+            sorted(snapshot["gpus"], key=digest),
+            stack.get("kernel"),
+            stack.get("nvidiaFlavor"),
+            (stack.get("modules") or {}).get("nvidia"),
+        ]
+    )
+
+
+def composite_pin(snapshots):
+    """Bind the endpoint association, not unrelated device-plugin offers."""
+    evidence = []
+    for row in snapshots:
+        nics = {nic for _, nic in row["compositePairs"]}
+        ports = [p for p in row["ports"] if pci_address(p.get("bdf")) in nics]
+        evidence.append(
+            digest(
+                [row["nodeUID"], row["compositePairs"], sorted(ports, key=digest), row.get("stack")]
+            )
+        )
+    return digest(sorted(evidence))
+
+
+class _Member(NamedTuple):
+    facts: dict
+    shape: dict
+    offers: dict
+    issues: set[str]
+    legacy_pin: str
+    gpu_pin: str
+
+
+def _common_offers(group, issues):
+    """Never project one worker's allocation offer onto its peers."""
+    offers = [r.offers for r in group]
+    common = {}
+    for key in sorted(set().union(*offers)):
+        if all(o.get(key) == offers[0].get(key) for o in offers):
+            common[key] = offers[0][key]
+        else:
+            issues.add(f"mixed_{key}_offers")
+            if key == "shared":
+                pools = [o.get(key, {}).get("unitsByResource", {}) for o in offers]
+                units = {
+                    k: min(p[k] for p in pools)
+                    for k in sorted(pools[0])
+                    if all(k in p for p in pools)
+                }
+                if units:
+                    common[key] = dict(unitsByResource=units, wholeNodeOnly=True)
+    return common
+
+
 def discover_classes(reader, snapshots=()):
     """Return the same JSON-compatible candidate report to CLI and HTTP callers."""
     return _discover_classes(reader, snapshots)[0]
@@ -176,7 +239,9 @@ def _discover_classes(reader, snapshots, *, retain_retired=False, placement=None
         issues = set()
         shape = _shape(facts, snap, issues)
         offers = _offers(node, facts, snap, providers, issues)
-        signature = digest([shape, offers])
+        # A class describes GPUs. Whether the device plugin or a driver can
+        # allocate them is checked separately against the approved binding.
+        signature = digest(["gpu-v1", {k: v for k, v in shape.items() if k != "rdmaPorts"}])
         name = meta["name"]
         state = sorted(
             digest([pf.get("pciAddress"), sorted(pf.get("vfGroups", []), key=digest)])
@@ -201,17 +266,22 @@ def _discover_classes(reader, snapshots, *, retain_retired=False, placement=None
                 taints,
             ]
         )
-        groups[signature].append((facts, shape, offers, issues, evidence))
+        gpu_evidence = digest([facts, _gpu_pin(snap), taints])
+        groups[signature].append(_Member(facts, shape, offers, issues, evidence, gpu_evidence))
     classes = []
     for signature, group in sorted(groups.items()):
-        _, shape, offers, _, _ = group[0]
-        members = [r[0] for r in group]
+        shape = group[0].shape.copy()
+        members = [r.facts for r in group]
         membership[signature] = [
-            dict(by_uid[m["uid"]], compositePairs=sorted(pairs[0].get(names[m["uid"]], [])))
+            dict(
+                by_uid[m["uid"]],
+                compositePairs=sorted(pairs[0].get(names[m["uid"]], [])),
+                sharedPools=pools,
+            )
             for m in members
             if m["uid"] in by_uid
         ]
-        issues = set().union(*(r[3] for r in group))
+        issues = set().union(*(r.issues for r in group))
         selector = {PRODUCT: shape["product"], "nvidia.com/gpu.count": str(shape["gpusPerNode"])}
         if shape["instanceType"]:
             selector[INSTANCE] = shape["instanceType"]
@@ -227,13 +297,36 @@ def _discover_classes(reader, snapshots, *, retain_retired=False, placement=None
             placement.register(selector, members)
         if not all(m["ready"] for m in members):
             issues.add("member_not_ready")
+        # Exact Alpha 5 pins remain readable only while their original
+        # evidence is intact. Never infer a predecessor from a selector.
+        legacy = {}
+        old_ids = {digest([r.shape, r.offers]) for r in group}
+        if len(old_ids) == 1:
+            old_id = old_ids.pop()
+            legacy = dict(
+                legacyClassId=old_id,
+                legacyRevision=digest(
+                    [old_id, sorted(r.legacy_pin for r in group), sorted(issues), errors]
+                ),
+            )
+        offers = _common_offers(group, issues)
+        if any(r.shape["rdmaPorts"] != shape["rdmaPorts"] for r in group):
+            shape["rdmaPorts"] = None
+            issues.add("mixed_rdma_ports")
+        revision = digest([signature, sorted(r.gpu_pin for r in group)])
+        if "devicePlugin" not in offers:
+            # A composite-only local approval depends on the pair evidence.
+            revision = digest(
+                [revision, offers.get("composite"), composite_pin(membership[signature])]
+            )
         infrastructure, evidence = describe_infrastructure(
             platform, {provider_ids[m["uid"]] for m in members}, shape
         )
         classes.append(
             dict(
                 classId=signature,
-                revision=digest([signature, sorted(r[4] for r in group), sorted(issues), errors]),
+                revision=revision,
+                **legacy,
                 nodes=len(group),
                 readyNodes=sum(m["ready"] for m in members),
                 selector=selector,

@@ -17,6 +17,9 @@ ConfigMaps is not a supported customization path.
 
 ## Operator workflow
 
+Use the [enablement guide](enablement.md) to decide which GPU and network
+facts to verify and which fields belong in each binding.
+
 Use the [versioned Helm chart](../deploy/README.md) in a dedicated namespace
 with restricted access to private hardware data. Set `$NS` to the release
 namespace. The chart seeds the three documents on first installation only;
@@ -94,7 +97,58 @@ Python equivalent is `SharedInventory(Kubernetes(path), namespace)` with
 operation: it rechecks the private decision and live evidence before
 screening a Playbooks catalog. A class match does not authorize deployment.
 
+## Selective approval
+
+To keep GPU-only workloads independent, first apply a standard binding
+without a network block. Add `sharedRoce` to the same entry and review it.
+`retainsGpuApproval: true` means the existing GPU decision and approval
+time will be retained. Applying a changed network mapping still requires
+its own fresh review. The top-level review covers the complete staged set.
+
+When network evidence drifts, `match` and `refresh` report `networkWithheld`
+by name. The retained GPU decision remains usable for single-node workloads.
+Exports omit the failed mapping and live rendering refuses to use it.
+After refresh records the withdrawal, restoring the NAD alone does not
+reactivate it: review and apply again. Re-export after publication changes.
+An entry first approved with networking has no independent GPU consent;
+it is withheld as a unit if its mapping fails. A GPU or membership change
+invalidates both paths. No alternate network allocator is selected.
+
+For an existing binding, switching to or from `compositeRoce` reports
+`draMigration: true`, including when the same pool is renamed. Check every
+affected project and allocator, then confirm the [cutover](enablement.md#plan-the-dra-cutover):
+
+```sh
+shared review
+shared apply --revision "$REVIEW_REVISION" --approve-dra-migration
+```
+
+In Python use `service.apply(revision, approve_dra_migration=True)`.
+Confirmation cannot override a stale review or blockers. A migration
+does not inherit the prior GPU-only approval. An initial composite binding
+still needs normal review and apply. Native templates remain planned.
+
+## Upgrading from Alpha 5
+
+Upgrade all private inventory readers, the publisher and the refresh job
+together before applying new bindings. Alpha 5's strict readers cannot read
+the optional `gpuApproval` and `networkWithheldReasons` fields. Back up
+the three documents before the upgrade; a Helm rollback alone does not
+restore their contents.
+
+While the old evidence is intact, `shared review` accepts the original
+pins and shows `replacementClassId` for legacy entries. Before changing
+network providers, copy that ID into the staged entry, verify the pool and
+apply the reviewed revision. `verifiedLegacyGpu` marks an exact match with
+the old GPU-only decision. For local approvals use `classes approve` with
+the new class ID and revision; revoke an old decision using its recorded
+`localApproval.classId`. If the old evidence has already changed, review
+the pool from scratch. IHA never infers equivalence from the name alone.
+
 ## Driver-managed composite RoCE
+
+This is a lab integration, not a product-supported RHOAI or OpenShift
+allocation path. Approving it in IHA records a site decision only.
 
 In alpha 4, select `compositeRoce` **instead of**
 `sharedRoce` on the binding. Upgrade readers and the refresh image before
@@ -359,7 +413,8 @@ are introduced, and a cloud difference alone never rejects a recipe.
 |---|---|
 | Draft edited, renamed, deleted or syntactically invalid | Draft and comments stay byte-for-byte intact. The previously applied configuration is used. |
 | Only observation timestamps changed | Existing approval and publication revision survive. |
-| Node replaced, driver changed in fresh snapshots, provider or NAD mapping changed | Withhold the affected name, keep its applied settings and reasons, and leave other valid entries published. |
+| Node replaced or GPU driver changed | Withhold affected bindings and keep the applied settings for review. |
+| Network mapping changed | Withhold that mapping. Keep a separately approved GPU path when its evidence still matches. |
 | Original hardware returns | A withheld decision stays inactive until explicitly reviewed and applied again. |
 | Class ID changed | Review shows `class_missing` and current candidates. Keep the friendly name, select the new ID manually, verify the mapping, then review and apply. |
 | Concurrent writer | Kubernetes `resourceVersion` rejects a conflicting replace. Fetch the current state and repeat review. |

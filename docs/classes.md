@@ -180,14 +180,20 @@ with the intended workload project.
 - The starting population is NVIDIA product-labelled nodes. `skipped` counts
   nodes with missing counts or unconfirmed dedicated GPU use. No MIG, MPS
   or time-sharing capacity is added to a whole-GPU class.
-- Each class groups equal observed shapes and allocation offers. A generic
+- Each class groups equal GPU and host shapes. A generic
   product label leaves form factor unknown. Without snapshots, NVLink and
   RDMA observations are unknown, not zero. Partial snapshot coverage can
   split a group. Duplicate and nonmember Node UIDs are rejected.
-- `classId` fingerprints the shape and offers. `revision` also covers member
-  identities, readiness, scheduling taints, capacity, provider evidence and
-  snapshot contents relevant to the report. A new capture time alone does
-  not change it. It is not an approval revision.
+- `classId` excludes RDMA ports and allocation offers. For standard GPUs,
+  `revision` pins membership, readiness, taints, capacity, GPU identities,
+  peer topology, collector provenance, kernel and GPU driver evidence.
+  Composite-only classes also pin pair evidence. A new capture time alone
+  does not change the revision. Network offers can change without a new
+  GPU revision: refresh the report before using them.
+- Only common offers are reported. For shared resources, use the smallest
+  allocatable count across workers. `mixed_rdma_ports` means the class
+  has no uniform port summary; an approved mapping checks its participating
+  slots on every worker. See [Alpha 5 migration](shared-inventory.md#upgrading-from-alpha-5).
 - `nodeFloor` is the minimum allocatable CPU and memory among members.
   `readyNodes` does not imply free GPUs or matching tolerations. A selector
   is withheld if it would include any node outside the candidate, including
