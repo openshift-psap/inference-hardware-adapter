@@ -22,6 +22,44 @@ recipe catalog. The adapter does not reserve devices or deploy workloads.
 
 [Architecture map](docs/architecture-map.md) · [Discovery flow](docs/architecture-map.md#2-hardware-discovery) · [Inventory design](docs/hardware-inventory-contract.md) · [Roadmap](docs/architecture-map.md#5-roadmap)
 
+## Terminology
+
+**From discovery to publication**
+
+- A **node** is one Kubernetes worker. Discovery groups nodes with the same
+  observed hardware and allocation offers into a [hardware class](docs/classes.md#what-a-candidate-means).
+  `classId` identifies that combination; `revision` also reflects membership and other evidence.
+- A **candidate** is a discovery result for review. **Local approval** records
+  an operator's decision about a specific class revision and GPU form factor.
+  **Shared approval** is separate: an operator reviews and applies staged bindings.
+- An **allocation offer** describes how a provider exposes devices. Offers can
+  overlap, so don't add their counts. A **strategy** is the allocation method
+  the administrator chooses. A [shared binding](docs/shared-inventory.md#operator-workflow)
+  associates a class with a name, form factor and any chosen network settings.
+- An **approved node type** is the published catalog entry. Its **selector**
+  (`nodeSelector`) lists labels a node must match. The matching nodes form
+  the **pool**. The name identifies the entry; it doesn't select nodes.
+
+For example, the selector for `h200-8-roce` could match two workers with
+eight GPUs each. That **structural capacity** supports eight GPUs per worker,
+not sixteen on one worker. **Current availability** is how many are free
+right now. The catalog doesn't track that or guarantee a pod can start.
+
+**Where the data lives**
+
+| Term | Contents |
+|---|---|
+| Private inventory (`iha-inventory`) | Node snapshots, applied bindings and reasons for withholding entries |
+| Staging (`iha-staged`) | The administrator's proposed set of bindings, including unfinished edits |
+| Published catalog (`iha-catalog`) | Approved node types and selectors for consumers |
+| Portable capability snapshot (`shared export`) | Point-in-time hardware and placement evidence for offline matching, distinct from private per-node `--snapshot` files |
+
+**Hardware terms:** GPU means graphics processing unit; NIC means network
+interface card. RDMA (remote direct memory access) lets machines access
+memory across a network. RoCE carries RDMA over Converged Ethernet.
+The [RHAII Cluster Validation collector](docs/publishing.md#passive-collector)
+provides the private node snapshots.
+
 ## Discover hardware classes
 
 From the [repository](https://github.com/openshift-psap/inference-hardware-adapter)
