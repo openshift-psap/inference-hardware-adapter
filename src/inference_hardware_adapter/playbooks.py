@@ -64,7 +64,16 @@ def _resolve(entry, binding):
 
 
 def build_reviews(
-    catalog: dict, profiles: list[dict], *, reader=None, approved=(), store=None
+    catalog: dict,
+    profiles: list[dict],
+    *,
+    reader=None,
+    approved=(),
+    store=None,
+    node_selector=None,
+    role_selectors=None,
+    required_affinity=None,
+    role_affinities=None,
 ) -> dict:
     """Resolve trusted bindings to read-only previews for selected RHOAI 3.6 entries."""
     entries = {}
@@ -99,7 +108,16 @@ def build_reviews(
             {"name": name, "nodeSelector": binding.site.nodeSelector}
         )
         pins = store.revisions(profile, approved) if store else approved
-        data["reviews"][name] = adapt(body, profile, reader=reader, approved=pins)
+        data["reviews"][name] = adapt(
+            body,
+            profile,
+            reader=reader,
+            approved=pins,
+            node_selector=node_selector,
+            role_selectors=role_selectors,
+            required_affinity=required_affinity,
+            role_affinities=role_affinities,
+        )
 
     for data in entries.values():
         classes = data["catalog"]["nodeTypes"]

@@ -42,8 +42,7 @@ class Selection(Record):
     nads: list[Slug] | None = None
 
 
-def source_layout(entry, body):
-    manifest = load_yaml(body)
+def validate_layout(entry, manifest):
     spec = manifest["spec"]
     facts = entry["hardware"]["data"]
     gpu = facts["accelerators"]
@@ -94,7 +93,7 @@ def _source(catalog, selection):
         raise InventoryError("expected_one_unblocked_rhoai_3.6_artifact")
     entry = entries[0]
     body = entry["artifacts"][0]["body"].encode()
-    _, resource = source_layout(entry, body)
+    _, resource = validate_layout(entry, load_yaml(body))
     facts = entry["hardware"]["data"]
     gpu = facts["accelerators"]
     distributed = entry["scope"] == "multi-node"

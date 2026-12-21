@@ -143,7 +143,7 @@ def discover_classes(reader, snapshots=()):
     return _discover_classes(reader, snapshots)[0]
 
 
-def _discover_classes(reader, snapshots, *, retain_retired=False):
+def _discover_classes(reader, snapshots, *, retain_retired=False, placement=None):
     """Return private membership separately; never expose it in the candidate report."""
     membership = {}
     nodes = list_objects(reader, "/api/v1/nodes", labelSelector=PRODUCT)
@@ -223,6 +223,8 @@ def _discover_classes(reader, snapshots, *, retain_retired=False):
         if selected != {m["uid"] for m in members}:
             selector = None
             issues.add("selector_not_exclusive")
+        if placement is not None:
+            placement.register(selector, members)
         if not all(m["ready"] for m in members):
             issues.add("member_not_ready")
         infrastructure, evidence = describe_infrastructure(

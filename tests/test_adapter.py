@@ -208,6 +208,15 @@ def test_changed_source_is_not_rendered():
     blocked(adapt(SOURCE + b"\n", profile()), "indeterminate", "stale_revision")
 
 
+def test_selector_without_live_membership_requires_evidence():
+    p = profile()
+    assert "manifest" in adapt(SOURCE, p, node_selector=p["site"]["nodeSelector"])
+    blocked(adapt(SOURCE, p, node_selector={"rack": "a"}), "indeterminate", "selector_unresolved")
+    for invalid in ({"bad key": "x"}, {"foo": True}, {"key": "a,b"}):
+        with pytest.raises(ValueError):
+            adapt(SOURCE, p, node_selector=invalid)
+
+
 def test_shared_units_are_explicit_and_bounded():
     p = profile()
     n = p["site"]["network"]

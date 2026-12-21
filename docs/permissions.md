@@ -7,6 +7,13 @@ proxy. No component here needs cluster-admin for ordinary inventory reads.
 
 ## Adapter and Playbooks preview
 
+Resolving additional [placement terms](shared-inventory.md#narrow-placement)
+uses one additional paginated, unfiltered core `nodes` **list** per review
+or catalog screen, shared across its entries. This distinguishes partial
+overlap from a subset. Only the operator-side resolver reads Node objects;
+the consumer still needs no Node access. The report exposes effective
+selectors and aggregate facts, not a list of matching Node identities.
+
 | Operation | Kubernetes API access | Local access and behavior |
 |---|---|---|
 | Build Playbooks site; offline `check`, `render`, `preview`, `serve` | None | Read trusted catalog, bindings and manifests. Build writes local files. Server binds loopback. No cluster fallback. |

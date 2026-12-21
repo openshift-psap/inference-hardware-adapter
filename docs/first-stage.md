@@ -8,6 +8,13 @@ These priorities span several [design phases](distributed-inference-inventory.md
 
 ## P0 · Required work
 
+**20 December addition · [Placement boundary](hardware-inventory-contract.md#placement-boundary).**
+Before ConfigIQ or dashboard integration, intersect recipe and caller selectors
+and required node affinity with each approved class independently. Verify
+AND/OR composition, overlapping branches, per-role capacity, distinct PP2
+workers, conflicts, incomplete reads and stale placement reviews. Never expand
+an approved selector or silently drop a user's constraints.
+
 | # | Deliverable | Acceptance check |
 |---|---|---|
 | 1 | Shared inventory persistence | A second authorized operator can retrieve the same approved revision after restart. Keep private node evidence separate from consumer data. Retain local mode. |

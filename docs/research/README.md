@@ -4,6 +4,10 @@
 
 ## Current handoff
 
+- **Required node affinity:** The local [placement resolver](../shared-inventory.md#narrow-placement) supports all six label operators, AND within terms and OR across terms, with at most 256 combined terms per role. The Janus v1alpha2 schema exposes required affinity on both templates. Read-only reviewer matching and pinned Kimi-K3 replay with overlapping OR branches and separate role constraints retained the approved selector and one eligible node per role. Assigning both roles to one host returned `insufficient_nodes`. No workload was submitted. Carry the placement pin into dashboard review.
+
+- **P0 placement:** [Approved selectors are the boundary](../hardware-inventory-contract.md#placement-boundary). The working-tree resolver ANDs recipe, common and role-specific terms. Read-only Janus checks with the reviewer identity preserved product/count/instance labels for a zone restriction. Kimi-K3 PP2 failed on one eligible host, passed with separate leader and worker hosts, and rejected an absent zone. Tests cover partial overlap, separate classes, denied evidence and a same-count membership swap invalidating the placement pin. The cluster and published binding were not changed.
+
 - **Strategy selection:** [Administrator-defined only](../hardware-inventory-contract.md#administrator-defined-strategy-selection). Resolve exactly one applicable approved mapping per class, project and role. On Janus keep shared RoCE plus Multus even when the source uses composite pairs. Report missing or conflicting mappings rather than switching strategies.
 
 - **Infrastructure context:** [Janus alpha 3](janus-helm.md#alpha-3-infrastructure-metadata) published `infrastructure.provider: ibmcloud`, the H200 instance type and guest virtualization metadata. The restricted consumer verified the new catalog before and after refresh. All 19 recipe outcomes, the selector and RDMA mapping stayed unchanged.
@@ -30,6 +34,8 @@
 - **P1-13:** The fork-only checkpoint and GHCR image were explicitly approved and published. [Upstream proposals](rhaii-upstream-plan.md) remain local. **Each further push or PR needs separate explicit approval.**
 
 ## Deferred items
+
+- **Placement extensions:** preferred affinity, `matchFields`, pod affinity, automatic discovery of project admission defaults and prefill/decode role resolution. Equality and required label affinity apply to aggregate and PP2 leader/worker layouts.
 
 - **Does the route metric matter?** [Janus teardown](janus-composite.md#cleanup-and-limits) changed one connected IPv4 route metric from 121 to 126. Later, check whether this changes path selection or traffic behavior, including when competing routes exist. Not a prerequisite for multi-pair qualification.
 

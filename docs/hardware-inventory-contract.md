@@ -85,6 +85,53 @@ One `h200-8` hardware profile can pair with `roce-8x200g`, `ib-8x400g` or `none`
 
 Names are opaque, unique catalog keys. Never parse GPU counts, transport or NIC requests out of a name. One entry selects one homogeneous pool. All selector terms are ANDed and copied to every participating pod. For Phase 0 a trusted existing selector such as `node.kubernetes.io/instance-type` is sufficient only when it identifies exactly that pool. No new labels are required for static fixtures. An empty catalog means no eligible types; lookup failure is a separate error. Never render an empty selector.
 
+### Placement boundary
+
+**P0 invariant:** the administrator selector defines the maximum eligible
+pool. Recipe and caller selectors may narrow it, never expand it. Keep
+the published selector intact; AND the role's original `nodeSelector`,
+common caller terms and role-specific terms into the rendered copy.
+Conflicting values for one key are incompatible, never last-writer-wins.
+
+Preserve the approved equality map in `nodeSelector`. Evaluate and render
+`affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution`
+alongside it. Expressions within a term are ANDed; terms are ORed. To AND
+recipe, common and role-specific requirements, take one term from each
+source per combination and concatenate their expressions. Never append
+independent constraints as alternatives. Count each matching node once.
+An empty term matches nothing. Reject empty term lists and unsupported
+fields; withhold layouts exceeding 256 combinations per role.
+
+`In` and `NotIn` require nonempty string lists. `NotIn` also matches a
+missing key. `Exists` and `DoesNotExist` test key presence, including
+empty label values, and take no operands. `Gt` and `Lt` require one
+integer string; missing or nonnumeric node values do not match. Required
+affinity needs live membership evidence and participates in the placement
+pin even when different expressions currently select the same nodes.
+
+Let P be the approved member set and U the nodes satisfying the combined
+non-administrator terms. Evaluate each approved class separately:
+
+| Relationship | Result before resource checks |
+|---|---|
+| No additional terms, equal membership, or U contains P | Retain P and every compatible term. |
+| U is a strict nonempty subset of P | Use U. |
+| Both sets have members outside the intersection | Restrict to the intersection and warn `selector_partial_overlap`. |
+| Disjoint | `incompatible` with `selector_no_overlap` or `selector_conflict`. |
+| Cannot verify the additional constraints | `indeterminate` with `selector_unresolved`; withhold the manifest. |
+
+For each supported role use the CPU and memory floor of its eligible nodes.
+PP2 requires nonempty leader and worker sets and at least two distinct nodes
+in their union. One matching node per role is insufficient if they are the
+same node. No cross-class pooling. These are structural capacity checks,
+not a measurement of free resources. Approval, fabric and hardware evidence
+are still checked for the entire published class.
+
+Pin effective role selectors, capacity floors and hashes of sorted member
+UIDs separately from administrative approval. A membership change can
+invalidate a deployment review even if the rendered YAML is unchanged.
+See [CLI and API usage](shared-inventory.md#narrow-placement).
+
 ### Infrastructure context
 
 `infrastructure.provider` qualifies the instance type for reference lookups.

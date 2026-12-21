@@ -3,10 +3,11 @@
 from collections import Counter
 
 from .class_review import review_classes
-from .core import Findings, MULTUS, ORDER, POLICY, SHARED_NIC_ADVISORY, adapt, digest, match_pod
-from .discovery import Selection, _source, source_layout
-from .documents import PAIR, VERSION, StaticBinding
+from .core import Findings, MULTUS, ORDER, POLICY, SHARED_NIC_ADVISORY, _adapt, digest, match_pod
+from .discovery import Selection, _source, validate_layout
+from .documents import PAIR, VERSION, StaticBinding, load_yaml
 from .inventory import InventoryError
+from .placement import Placement
 from .playbooks import _resolve, verified_entry
 from .platforms import discover_rhoai, platform_fit
 
@@ -87,7 +88,7 @@ def _network(network, hardware, findings, replay_ports=None):
         )
 
 
-def _hardware(entry, candidate, findings, replay_ports=None):
+def _hardware(entry, candidate, findings, replay_ports=None, effective=None):
     facts = entry["hardware"]["data"]
     gpu = facts["accelerators"]
     hardware = candidate["hardware"]
@@ -156,8 +157,16 @@ def _hardware(entry, candidate, findings, replay_ports=None):
     if "memory_min_gib" in host:
         if type(host["memory_min_gib"]) not in (int, float) or host["memory_min_gib"] <= 0:
             raise ValueError("Invalid host memory minimum")
+        available = min(
+            (
+                r["nodeFloor"]["allocatableBytes"]
+                for r in (effective or {}).values()
+                if r["nodeFloor"]
+            ),
+            default=floor["allocatableBytes"],
+        )
         findings.require(
-            host["memory_min_gib"] * 2**30 <= floor["allocatableBytes"],
+            host["memory_min_gib"] * 2**30 <= available,
             "host.memory_min_gib",
             "insufficient_memory",
             "Host memory is below the reference minimum.",
@@ -234,7 +243,7 @@ def _mapped_network(entry, candidate, project, findings, replay_ports):
         )
 
 
-def _artifact(entry, candidate, body, findings, project, replay_ports):
+def _artifact(entry, candidate, manifest, findings, project, replay_ports, roles, effective):
     if entry["identity"][2] != "rhoai":
         findings.add(
             "unsupported",
@@ -243,7 +252,7 @@ def _artifact(entry, candidate, body, findings, project, replay_ports):
             "No manifest adapter for this runtime. Hardware profile was evaluated separately.",
         )
         return
-    manifest, _ = source_layout(entry, body)
+    validate_layout(entry, manifest)
     spec = manifest["spec"]
     if not manifest["metadata"].get("name") or not spec.get("model"):
         raise ValueError("Missing serving identity")
@@ -276,33 +285,40 @@ def _artifact(entry, candidate, body, findings, project, replay_ports):
     distributed = entry["scope"] == "multi-node"
     if distributed:
         _mapped_network(entry, candidate, project, findings, replay_ports)
-    roles = (
-        [("template", "leader"), ("worker", "worker")]
-        if distributed
-        else [("template", "aggregate")]
-    )
     for key, role in roles:
+        capacity = effective.get(role, {}).get("nodeFloor") or floor
         match_pod(
             spec[key],
             key,
             role,
-            candidate["selector"],
-            floor["allocatableMilliCPU"],
-            floor["allocatableBytes"],
+            capacity["allocatableMilliCPU"],
+            capacity["allocatableBytes"],
             findings,
         )
 
 
-def _entry_result(entry, candidate, installed, project=None, replay_ports=None):
+def _entry_result(entry, candidate, installed, placement, project=None, replay_ports=None):
     findings = Findings()
+    effective = {}
     hardware = "indeterminate"
     try:
         if entry.get("blocked"):
             raise InventoryError("blocked_entry")
         body, _ = verified_entry(entry)
-        _hardware(entry, candidate, findings, replay_ports)
+        roles = (
+            [("template", "leader"), ("worker", "worker")]
+            if entry["scope"] == "multi-node"
+            else [("template", "aggregate")]
+        )
+        manifest = load_yaml(body) if entry["identity"][2] == "rhoai" else None
+        # Only RHOAI has a supported role layout. For other platforms we
+        # can still evaluate a common selector against the hardware pool.
+        spec = manifest["spec"] if manifest else {key: {} for key, _ in roles}
+        if all(key in spec for key, _ in roles):
+            effective = placement.resolve(spec, roles, candidate["selector"], findings)
+        _hardware(entry, candidate, findings, replay_ports, effective)
         hardware = findings.result(candidate["classId"], candidate["revision"])["decision"]
-        _artifact(entry, candidate, body, findings, project, replay_ports)
+        _artifact(entry, candidate, manifest, findings, project, replay_ports, roles, effective)
     except InventoryError as exc:
         findings.add(
             "unsupported",
@@ -321,7 +337,7 @@ def _entry_result(entry, candidate, installed, project=None, replay_ports=None):
         )
     platform = platform_fit(entry["identity"], installed, findings)
     result = findings.result(candidate["classId"], candidate["revision"])
-    return dict(
+    response = dict(
         entryId=entry["id"],
         identity=entry["identity"],
         hardwareDecision=hardware,
@@ -329,14 +345,33 @@ def _entry_result(entry, candidate, installed, project=None, replay_ports=None):
         decision=result["decision"],
         reasons=result["reasons"],
     )
+    if effective:
+        response.update(placement=effective, placementRevision=digest(effective))
+    return response
 
 
-def match_catalog(catalog, reader, store, snapshots=()):
+def match_catalog(
+    catalog,
+    reader,
+    store,
+    snapshots=(),
+    *,
+    node_selector=None,
+    role_selectors=None,
+    required_affinity=None,
+    role_affinities=None,
+):
     """Refresh approval state once for the entire catalog, never once per recipe."""
-    return _screen(catalog, reader, review_classes(reader, store, snapshots))
+    placement = Placement(reader, node_selector, role_selectors, required_affinity, role_affinities)
+    return _screen(
+        catalog,
+        reader,
+        review_classes(reader, store, snapshots, placement=placement),
+        placement=placement,
+    )
 
 
-def _screen(catalog, reader, report, *, project=None):
+def _screen(catalog, reader, report, *, placement, project=None):
     entries = catalog["entries"]
     if (
         not isinstance(entries, list)
@@ -369,7 +404,7 @@ def _screen(catalog, reader, report, *, project=None):
         if "nodeType" in candidate:
             row["nodeType"] = candidate["nodeType"]
         if approval["state"] == "approved" and not candidate["approvalBlockers"]:
-            results = [_entry_result(e, candidate, installed, project) for e in entries]
+            results = [_entry_result(e, candidate, installed, placement, project) for e in entries]
             # Keep the full report in catalog order; rank the suggested subset independently.
             suggestions = [
                 r["entryId"]
@@ -398,7 +433,18 @@ def _screen(catalog, reader, report, *, project=None):
     )
 
 
-def render_candidate(catalog, reader, candidate, *, recipe, project, replay_ports, publication):
+def render_candidate(
+    catalog,
+    reader,
+    candidate,
+    *,
+    recipe,
+    project,
+    replay_ports,
+    publication,
+    placement,
+    expected_placement=None,
+):
     """Bind a pinned platform artifact only to the publisher's selected allocation."""
     name = candidate["nodeType"]
     selection = Selection(recipe=recipe, project=project, nodeType=name, replayPorts=replay_ports)
@@ -409,13 +455,17 @@ def render_candidate(catalog, reader, candidate, *, recipe, project, replay_port
         raise InventoryError("expected_one_rhoai_3.6_artifact")
     entry = matches[0]
     installed = discover_rhoai(reader)
-    screen = _entry_result(entry, candidate, installed, project, replay_ports)
+    screen = _entry_result(entry, candidate, installed, placement, project, replay_ports)
+    if expected_placement is not None and screen.get("placementRevision") != expected_placement:
+        raise InventoryError("placement_revision_changed")
     pins = dict(
         publication=publication,
         binding=candidate["localApproval"]["decisionId"],
         catalog=digest(catalog),
         platform=digest(installed),
     )
+    if "placementRevision" in screen:
+        pins["placement"] = screen["placementRevision"]
     if screen["platformStatus"] == "older":
         screen["decision"] = "unsupported"
         screen["reasons"].append(
@@ -439,6 +489,7 @@ def render_candidate(catalog, reader, candidate, *, recipe, project, replay_port
                 evaluatedRevision=digest([POLICY, pins, entry["id"], project, replay_ports]),
                 decision=screen["decision"],
                 reasons=screen["reasons"],
+                placement=screen.get("placement", {}),
                 conflicts=[],
             ),
         )
@@ -462,7 +513,7 @@ def render_candidate(catalog, reader, candidate, *, recipe, project, replay_port
     )
     binding = StaticBinding(apiVersion=VERSION, kind="StaticBinding", source=source, site=site)
     body, _ = _resolve(entry, binding)
-    result = adapt(body, binding.model_dump(exclude_none=True))
+    result = _adapt(body, binding.model_dump(exclude_none=True), placement)
     result["inputs"].update(pins)
     result["strategy"] = f"{network.mode}-roce" if network else "standard-gpu"
     compatibility = result["compatibility"]

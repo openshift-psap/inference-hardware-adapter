@@ -15,6 +15,7 @@ from .core import adapt
 from .documents import StaticBinding, load_yaml
 from .inventory import InventoryError, Kubernetes, inventory_document
 from .playbooks import build_reviews
+from .placement import ROLES, validate_affinity, validate_selector
 from .shared import SharedInventory
 
 
@@ -40,6 +41,84 @@ def _print_render(report, fmt):
         if report["compatibility"]["reasons"]:
             print(json.dumps(report["compatibility"], indent=2), file=sys.stderr)
     return 0 if "manifest" in report else 1
+
+
+def _placement_args(parser):
+    parser.add_argument(
+        "--required-affinity",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="Required node affinity YAML with nodeSelectorTerms for all roles",
+    )
+    parser.add_argument(
+        "--role-affinity",
+        action="append",
+        default=[],
+        metavar="ROLE:FILE",
+        help="Required node affinity YAML for one role (once per role)",
+    )
+    parser.add_argument(
+        "--node-selector",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Narrow the approved pool for all roles (repeatable)",
+    )
+    parser.add_argument(
+        "--role-selector",
+        action="append",
+        default=[],
+        metavar="ROLE:KEY=VALUE",
+        help="Narrow aggregate, leader or worker placement (repeatable)",
+    )
+
+
+def _constraints(parser, args, enabled):
+    if not enabled and (
+        args.node_selector or args.role_selector or args.required_affinity or args.role_affinity
+    ):
+        parser.error("Placement options require a matching or rendering command")
+    common, roles = {}, {}
+
+    def append(target, term):
+        key, sep, value = term.partition("=")
+        if not sep or (key in target and target[key] != value):
+            parser.error("Expected non-conflicting selector terms KEY=VALUE")
+        try:
+            target.update(validate_selector({key: value}))
+        except ValueError as exc:
+            parser.error(str(exc))
+
+    for term in args.node_selector:
+        append(common, term)
+    for term in args.role_selector:
+        role, sep, pair = term.partition(":")
+        if not sep or role not in ROLES:
+            parser.error("Expected role aggregate, leader or worker")
+        append(roles.setdefault(role, {}), pair)
+
+    def read_rule(path):
+        try:
+            return validate_affinity(load_yaml(path.read_bytes()))
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+
+    if len(args.required_affinity) > 1:
+        parser.error("Specify --required-affinity only once")
+    affinities = {}
+    for term in args.role_affinity:
+        role, sep, path = term.partition(":")
+        if not sep or role not in ROLES or role in affinities:
+            parser.error("Expected one ROLE:FILE per aggregate, leader or worker")
+        affinities[role] = read_rule(Path(path))
+    return dict(
+        node_selector=common,
+        role_selectors=roles,
+        required_affinity=read_rule(args.required_affinity[0]) if args.required_affinity else None,
+        role_affinities=affinities,
+    )
 
 
 def shared_cli(argv):
@@ -73,7 +152,14 @@ def shared_cli(argv):
         help="Required review revision for apply; optional binding decisionId for render/serve",
     )
     parser.add_argument("--format", choices=["yaml", "json"], default="yaml")
+    _placement_args(parser)
+    parser.add_argument(
+        "--placement-revision", help="Require the placementRevision returned by shared match"
+    )
     args = parser.parse_args(argv)
+    constraints = _constraints(parser, args, args.action in ("match", "render", "serve"))
+    if args.placement_revision is not None and args.action not in ("render", "serve"):
+        parser.error("--placement-revision requires render or serve")
     if args.snapshot and args.action != "refresh":
         parser.error("Only refresh accepts snapshots")
     if (args.action in ("match", "render", "serve")) != (args.catalog is not None):
@@ -108,7 +194,7 @@ def shared_cli(argv):
             catalog = json.loads(args.catalog.read_bytes())
 
             def matches():
-                return service.match(catalog, project=args.project)
+                return service.match(catalog, project=args.project, **constraints)
 
             def render():
                 return service.render(
@@ -118,6 +204,8 @@ def shared_cli(argv):
                     project=args.project,
                     replay_ports=args.replay_ports,
                     expected_revision=args.revision,
+                    expected_placement=args.placement_revision,
+                    **constraints,
                 )
 
             if args.action == "serve":
@@ -163,7 +251,11 @@ def classes_cli(argv):
     parser.add_argument("--form-factor", help="Confirmed GPU form factor, e.g. SXM or PCIE")
     parser.add_argument("--decision-id", help="Exact saved decisionId for revoke")
     parser.add_argument("--port", type=int, help="serve only (default: 8766)")
+    _placement_args(parser)
     args = parser.parse_args(argv)
+    constraints = _constraints(parser, args, args.action in ("match", "serve"))
+    if any(constraints.values()) and not args.catalog:
+        parser.error("Placement options require --catalog")
     if args.action == "match" and not args.catalog:
         parser.error("match requires --catalog")
     if args.catalog and args.action not in ("match", "serve"):
@@ -197,7 +289,7 @@ def classes_cli(argv):
             return review_classes(reader, store, snapshots)
 
         def matches():
-            return match_catalog(catalog, reader, store, snapshots)
+            return match_catalog(catalog, reader, store, snapshots, **constraints)
 
         if args.action == "serve":
             from .server import serve
@@ -292,7 +384,11 @@ def main(argv=None):
         default="json",
         help="JSON review result (default) or just the rendered YAML",
     )
+    _placement_args(parser)
     args = parser.parse_args(argv)
+    constraints = _constraints(
+        parser, args, args.command in ("check", "render", "preview", "serve")
+    )
     if args.command != "render" and args.format == "yaml":
         parser.error("--format yaml is for render only")
     if args.command in ("check", "render", "approve", "revoke") and len(args.profile) != 1:
@@ -353,7 +449,12 @@ def main(argv=None):
 
             def evaluate():
                 return build_reviews(
-                    catalog, profiles, reader=reader, approved=args.approved_revision, store=store
+                    catalog,
+                    profiles,
+                    reader=reader,
+                    approved=args.approved_revision,
+                    store=store,
+                    **constraints,
                 )
 
             if args.command == "serve":
@@ -373,7 +474,9 @@ def main(argv=None):
             print(json.dumps(result, indent=2))
             return 0
         pins = store.revisions(profiles[0], args.approved_revision) if store else ()
-        result = adapt(args.input.read_bytes(), profiles[0], reader=reader, approved=pins)
+        result = adapt(
+            args.input.read_bytes(), profiles[0], reader=reader, approved=pins, **constraints
+        )
     except InventoryError as exc:
         print(f"Inventory unavailable: {exc}", file=sys.stderr)
         return 2
@@ -391,13 +494,7 @@ def main(argv=None):
         )
         return 2
 
-    compatible = "manifest" in result
-    summary = result["compatibility"]
-    if args.format == "yaml":
-        if compatible:
-            print(yaml.safe_dump(result["manifest"], sort_keys=False), end="")
-        if summary["reasons"]:
-            print(json.dumps(summary, indent=2), file=sys.stderr)
-    else:
-        print(json.dumps(summary if args.command == "check" else result, indent=2))
-    return 0 if compatible else 1
+    if args.command == "check":
+        print(json.dumps(result["compatibility"], indent=2))
+        return 0 if "manifest" in result else 1
+    return _print_render(result, args.format)

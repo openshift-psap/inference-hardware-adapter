@@ -26,6 +26,7 @@ from .documents import (
 )
 from .inventory import InventoryError, inspect_network_nads, pci_address
 from .infrastructure import Infrastructure, Provider
+from .placement import Placement
 
 Pin = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 INVENTORY = ("iha-inventory", "inventory.yaml")
@@ -276,8 +277,10 @@ def _network_evidence(reader, network, candidate, snapshots, issues):
     return pins, net
 
 
-def _evaluate(reader, bindings, inventory):
-    report, members = _discover_classes(reader, inventory.snapshots, retain_retired=True)
+def _evaluate(reader, bindings, inventory, placement=None):
+    report, members = _discover_classes(
+        reader, inventory.snapshots, retain_retired=True, placement=placement
+    )
     classes = {c["classId"]: c for c in report["classes"]}
     rows = {}
     networks = {}
@@ -369,7 +372,7 @@ class SharedInventory:
     def catalog(self):
         return Catalog.model_validate(self.maps.read(CATALOG)[1]).model_dump(exclude_none=True)
 
-    def _current(self):
+    def _current(self, placement):
         """Recheck the last publication against live evidence; never consult draft edits."""
         published = self.catalog()
         inventory = Inventory.model_validate(self.maps.read(INVENTORY)[1])
@@ -383,7 +386,7 @@ class SharedInventory:
         if len({inventory.applied[n].binding.classId for n in names}) != len(names):
             raise InventoryError("ambiguous_published_binding")
         bindings = {name: d.binding for name, d in inventory.applied.items()}
-        report, classes, rows, networks = _evaluate(self.reader, bindings, inventory)
+        report, classes, rows, networks = _evaluate(self.reader, bindings, inventory, placement)
         current = []
         for entry in published["nodeTypes"]:
             name = entry["name"]
@@ -419,18 +422,45 @@ class SharedInventory:
         report["publicationRevision"] = published.get("metadata", {}).get("revision")
         return report
 
-    def match(self, catalog, *, project=None):
-        report = self._current()
-        result = _screen(catalog, self.reader, report, project=project)
+    def match(
+        self,
+        catalog,
+        *,
+        project=None,
+        node_selector=None,
+        role_selectors=None,
+        required_affinity=None,
+        role_affinities=None,
+    ):
+        placement = Placement(
+            self.reader, node_selector, role_selectors, required_affinity, role_affinities
+        )
+        report = self._current(placement)
+        result = _screen(catalog, self.reader, report, project=project, placement=placement)
         result["project"] = project
         result["withheld"] = report["withheld"]
         result["publicationRevision"] = report["publicationRevision"]
         return result
 
     def render(
-        self, catalog, *, recipe, node_type, project, replay_ports=None, expected_revision=None
+        self,
+        catalog,
+        *,
+        recipe,
+        node_type,
+        project,
+        replay_ports=None,
+        expected_revision=None,
+        node_selector=None,
+        role_selectors=None,
+        required_affinity=None,
+        role_affinities=None,
+        expected_placement=None,
     ):
-        report = self._current()
+        placement = Placement(
+            self.reader, node_selector, role_selectors, required_affinity, role_affinities
+        )
+        report = self._current(placement)
         selected = [c for c in report["classes"] if c["nodeType"] == node_type]
         if len(selected) != 1:
             raise InventoryError(
@@ -450,6 +480,8 @@ class SharedInventory:
             project=project,
             replay_ports=replay_ports,
             publication=report["publicationRevision"],
+            placement=placement,
+            expected_placement=expected_placement,
         )
         if self.catalog().get("metadata", {}).get("revision") != report["publicationRevision"]:
             raise InventoryError("publication_revision_mismatch")

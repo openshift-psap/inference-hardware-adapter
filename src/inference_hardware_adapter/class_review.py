@@ -2,7 +2,7 @@
 
 import re
 
-from .classes import discover_classes
+from .classes import _discover_classes, discover_classes
 from .inventory import InventoryError
 
 
@@ -38,9 +38,9 @@ def class_blockers(candidate):
     return blockers
 
 
-def review_classes(reader, store, snapshots=()):
+def review_classes(reader, store, snapshots=(), *, placement=None):
     """Attach fresh local decisions for the administrator only."""
-    report = discover_classes(reader, snapshots)
+    report, _ = _discover_classes(reader, snapshots, placement=placement)
     for candidate in report["classes"]:
         record = store.read_class(candidate["classId"])
         candidate["approvalBlockers"] = class_blockers(candidate)

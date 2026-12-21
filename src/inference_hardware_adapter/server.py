@@ -61,6 +61,7 @@ def handler(
                 except InventoryError as error:
                     if path.startswith("/v1/shared/") and str(error) in {
                         "revision_changed",
+                        "placement_revision_changed",
                         "publication_revision_mismatch",
                         "binding_withheld",
                         "missing_binding",

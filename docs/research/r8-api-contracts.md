@@ -276,7 +276,10 @@ its independently valid fabric membership. A trusted static selector such as
 `{node.kubernetes.io/instance-type: gx3d-160x1792x8h200}` needs no new labels.
 In either mode the actual selected UIDs must equal the approved nonempty set,
 including after removing any fabric term. If labels cannot express that set,
-withhold the entry. Copy the exact selector to every participating role.
+withhold the entry. Preserve every approved selector term on each role,
+then AND any recipe and caller constraints under the
+[placement boundary](../hardware-inventory-contract.md#placement-boundary).
+Pin the effective membership separately from the class decision.
 
 ## 7. CompatibilityResult — scoped, explainable refusal
 

@@ -389,7 +389,7 @@ def match_capacity(requests, cpu, memory, role, findings):
             )
 
 
-def match_pod(pod, key, role, selector, cpu, memory, findings):
+def match_pod(pod, key, role, cpu, memory, findings):
     """Shared placement and resource checks for screening and manifest adaptation."""
     if not isinstance(pod.get("containers"), list):
         raise ValueError("Missing serving containers")
@@ -409,7 +409,6 @@ def match_pod(pod, key, role, selector, cpu, memory, findings):
                 "resourceClaims",
                 "nodeName",
                 "hostNetwork",
-                "affinity",
                 "overhead",
             )
         )
@@ -422,14 +421,6 @@ def match_pod(pod, key, role, selector, cpu, memory, findings):
             role,
         )
         return False
-    if "nodeSelector" in pod and pod["nodeSelector"] != selector:
-        findings.add(
-            "incompatible",
-            key,
-            "policy_mismatch",
-            "Source placement conflicts with site selector.",
-            role,
-        )
     resources = pod["containers"][0]["resources"]
     if "claims" in resources:
         findings.add("unsupported", key, "unsupported_binding", "Unexpected resource claim.", role)
@@ -437,7 +428,7 @@ def match_pod(pod, key, role, selector, cpu, memory, findings):
     return True
 
 
-def bind(manifest, binding, findings):
+def bind(manifest, binding, findings, placement):
     site, source = binding.site, binding.source
     spec, meta = manifest["spec"], manifest["metadata"]
     findings.require(
@@ -465,8 +456,12 @@ def bind(manifest, binding, findings):
             + "\n]"
         )
     meta["namespace"] = site.project
-    for key, role in roles(manifest, binding, findings):
+    layout = roles(manifest, binding, findings)
+    effective = placement.resolve(spec, layout, site.nodeSelector, findings)
+    for key, role in layout:
         pod = spec[key]
+        target = effective.get(role, {})
+        floor = target.get("nodeFloor", {})
         if (
             source.network.gpudirect == "required"
             and site.network
@@ -489,13 +484,14 @@ def bind(manifest, binding, findings):
             pod,
             key,
             role,
-            site.nodeSelector,
-            site.allocatableMilliCPU,
-            site.allocatableBytes,
+            floor.get("allocatableMilliCPU", site.allocatableMilliCPU),
+            floor.get("allocatableBytes", site.allocatableBytes),
             findings,
         ):
             continue
-        pod["nodeSelector"] = site.nodeSelector.copy()
+        pod["nodeSelector"] = target.get("nodeSelector", site.nodeSelector).copy()
+        if "affinity" in target:
+            pod["affinity"] = deepcopy(target["affinity"])
         r = pod["containers"][0]["resources"]
         for side in ("requests", "limits"):
             values = r[side]
@@ -512,6 +508,7 @@ def bind(manifest, binding, findings):
                 continue
             del values[source.gpuResource]
             values.update(resources)
+    return effective
 
 
 def changes(before, after, path=""):
@@ -531,8 +528,30 @@ def changes(before, after, path=""):
         yield dict(op="replace", path=path, before=before, after=after)
 
 
-def adapt(artifact: bytes, profile: dict, *, reader=None, approved=()) -> dict:
+def adapt(
+    artifact: bytes,
+    profile: dict,
+    *,
+    reader=None,
+    approved=(),
+    node_selector=None,
+    role_selectors=None,
+    required_affinity=None,
+    role_affinities=None,
+) -> dict:
     """Return an offline review result. The profile must come from a trusted administrator."""
+    from .placement import Placement
+
+    return _adapt(
+        artifact,
+        profile,
+        Placement(reader, node_selector, role_selectors, required_affinity, role_affinities),
+        reader=reader,
+        approved=approved,
+    )
+
+
+def _adapt(artifact, profile, placement, *, reader=None, approved=()):
     binding = StaticBinding.model_validate(profile)
     findings = Findings()
     source = digest(artifact)
@@ -552,7 +571,8 @@ def adapt(artifact: bytes, profile: dict, *, reader=None, approved=()) -> dict:
         observation = inspect_pool(reader, profile)
         inputs["inventory"] = observation.revision
         observation.resolve(binding, findings, approved)
-    revision = digest({"policy": POLICY, **inputs})
+        placement.register(binding.site.nodeSelector, observation.facts)
+    effective = {}
     if source != binding.source.artifactDigest:
         findings.add(
             "indeterminate",
@@ -571,10 +591,15 @@ def adapt(artifact: bytes, profile: dict, *, reader=None, approved=()) -> dict:
             raise ValueError("Missing serving model")
         manifest = deepcopy(original)
         try:
-            bind(manifest, binding, findings)
+            effective = bind(manifest, binding, findings, placement)
         except (KeyError, IndexError, TypeError, AttributeError) as exc:
             raise ValueError("Malformed serving manifest") from exc
+    if effective:
+        inputs["placement"] = digest(effective)
+    revision = digest({"policy": POLICY, **inputs})
     compatibility = findings.result(binding.site.nodeType, revision)
+    if effective:
+        compatibility["placement"] = effective
     result = dict(
         apiVersion=VERSION,
         kind="ManifestAdaptationResult",

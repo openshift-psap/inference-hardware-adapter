@@ -10,6 +10,9 @@ retained the approved shared RoCE mapping for `h200-8-roce`. The
 [project-specific resolver](shared-inventory.md#resolve-an-approved-binding-for-a-recipe)
 passed restricted review after refresh. [One, two and eight composite pairs](research/janus-composite.md#multi-pair-results)
 passed admission and device preparation in separate pods on one Janus worker.
+The [P0 placement boundary](hardware-inventory-contract.md#placement-boundary)
+includes equality selectors and required node affinity, implemented locally
+and checked by read-only Janus matching and rendering.
 See the [first-stage plan](first-stage.md).
 Bare-metal testing is deferred until the owner confirms test access. See the
 [current working notes](research/README.md#current-handoff) for evidence and limitations.
@@ -179,7 +182,11 @@ flowchart TB
     Resolve -->|Yes| Checks
     Resolve -->|No| Block
     Checks["Evaluate all applicable checks"] --> GPU["Model, variant, dedicated GPUs,<br/>interconnect and domain layout"]
-    Checks --> Capacity["Node count, CPU, memory and GPU allocation"]
+    Checks --> Placement["Approved selector AND recipe AND caller rules per role"]
+    Placement --> Terms["Required node affinity: OR of AND terms<br/>Count each matching node once"]
+    Terms --> Capacity["Check narrowed CPU and memory floors<br/>and distinct PP2 nodes"]
+    Terms --> Pin["Pin effective rules and membership per role"]
+    Pin --> Decision
     Checks --> Network["Distributed: transport, port count,<br/>rates, resources and fabric"]
     Network --> Whole["Shared host-device: all GPUs and approved NADs"]
     Network --> Pair["Composite: one pair per GPU<br/>Driver prepares GPU and NIC"]
@@ -273,6 +280,7 @@ independently of the [original design phases](distributed-inference-inventory.md
 | GPUDirect and active tests | 🟢 [Scoped transfer import](discovery.md#gpu-buffer-validation) verified on Janus | Keep partial evidence scoped; define required paths for future hardware classes. |
 | Fabric and allocation | 🟡 Whole-node shared RoCE validated; [1, 2 and 8 composite pairs prepared live](research/janus-composite.md#multi-pair-results) | Concurrent pods, multi-node preparation and per-port SR-IOV remain separate checks. |
 | Hardware classes and approvals | 🟢 [Local hardware approval](classes.md#local-hardware-approval), separate from recipe-binding approval | Keep local decisions separate from shared publication. |
+| P0 placement | 🟢 [Selector and required label affinity intersection](shared-inventory.md#narrow-placement) checked read-only against Janus from the working tree | Carry the placement pin into dashboard review. Preferred affinity, field matching, pod affinity and P/D stay deferred. |
 | Infrastructure context | 🟢 [Provider-qualified SKU](research/janus-helm.md#alpha-3-infrastructure-metadata) published on Janus and verified after refresh | Keep provider-specific reference mappings separate from placement. |
 | Shared inventory | 🟢 [Janus project review](research/janus-helm.md#project-specific-binding-review) verified the applied shared RoCE mapping through CLI and HTTP | Qualify additional administrator-selected strategies. |
 | Catalog matching | 🟢 [Reviewer and operator agree](research/janus-helm.md#alpha-2-publication): 19 entries, three 3.6 suggestions plus one older 3.5 suggestion with a warning | [Cross-version RHOAI manifest adaptation is deferred](research/README.md#deferred-items) pending qualification of each version pair, starting with 3.5 → 3.6. |

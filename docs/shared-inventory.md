@@ -162,6 +162,80 @@ from the top-level digest that approves staged edits via `shared apply`.
 Rendering currently requires an exact RHOAI 3.6 target and one supported,
 digest-verified artifact. Older suggestions are not automatically rewritten.
 
+### Narrow placement
+
+Repeat `--node-selector KEY=VALUE` for common constraints and
+`--role-selector ROLE:KEY=VALUE` for `aggregate`, `leader` or `worker`.
+Use the same terms at match and render time. For example:
+
+```sh
+shared match --catalog "$CATALOG" --project kimi-k3 \
+  --node-selector topology.kubernetes.io/zone=eu-de-2 --format json
+
+shared render --catalog "$CATALOG" --project kimi-k3 \
+  --node-type h200-8-roce --recipe glm-5.3-flash-h200-x8-mtp3 \
+  --node-selector topology.kubernetes.io/zone=eu-de-2 \
+  --revision "$DECISION_ID" --placement-revision "$PLACEMENT_REVISION"
+```
+
+For a pipeline, separate terms such as `--role-selector leader:rack=a`
+and `--role-selector worker:rack=b` apply to the respective pod templates.
+A missing role is unsupported, not silently ignored. Only use labels verified
+at the site. Explicit equality terms from project policy can be supplied by
+the caller; namespace admission defaults are not automatically discovered.
+
+For `In`, `NotIn`, `Exists`, `DoesNotExist`, `Gt`, `Lt` or OR, pass
+`--required-affinity FILE` for all roles and/or `--role-affinity ROLE:FILE`
+once per role. Each file contains the value of Kubernetes
+`requiredDuringSchedulingIgnoredDuringExecution`. For example, `zones.yaml`:
+
+```yaml
+nodeSelectorTerms:
+  - matchExpressions:
+      - key: topology.kubernetes.io/zone
+        operator: In
+        values: [zone-a, zone-b]
+      - key: example.com/maintenance
+        operator: DoesNotExist
+  - matchExpressions:
+      - key: example.com/rack
+        operator: In
+        values: [rack-c]
+      - key: example.com/generation
+        operator: Gt
+        values: ["2"]
+```
+
+This selects nodes in zone A or B without the maintenance label, **or**
+nodes in rack C with generation above 2. Both branches stay inside the
+approved pool. Put a constraint shared by every branch in `--node-selector`
+or include it in every term. Quote numeric values as strings.
+
+```sh
+shared match --catalog "$CATALOG" --project kimi-k3 \
+  --required-affinity zones.yaml --role-affinity worker:worker.yaml
+```
+
+Repeat the flags for render. Python callers pass the parsed `zones.yaml`
+as `required_affinity` and a role-to-rule map as `role_affinities`.
+The resolver ANDs these with recipe affinity and equality selectors.
+The limit is 256 combined terms per role, before removing empty branches.
+Preferred affinity, pod affinity, `matchFields` and P/D rendering are unsupported.
+
+`SharedInventory.match`, `SharedInventory.render`, `match_catalog`, `adapt`
+and `build_reviews` accept `node_selector` and `role_selectors` dictionaries.
+For live constraints that need membership resolution, each entry's `placement`
+reports the effective selectors, eligible counts, membership digests and
+resource floors. Pass its `placementRevision` to `render` as `expected_placement`
+or `--placement-revision`. A mismatch blocks rendering even if the same
+number of nodes still qualify. This pin is separate from the class decision.
+No extra pin is needed when all terms are already part of the approved selector.
+The local HTTP server takes placement arguments at startup only.
+
+Offline review can prove a direct conflict or accept a selector already
+implied by the pool. Additional terms require live evidence. See the
+[placement boundary](hardware-inventory-contract.md#placement-boundary).
+
 ### Reviewed legacy Kimi-K3 replay
 
 The published binding cannot supply missing **source** requirements. The

@@ -114,7 +114,13 @@ class Reader:
             return {"metadata": {"resourceVersion": "70"}, "items": [policy]}
         if url.path == "/api/v1/nodes":
             query = parse_qs(url.query)
-            assert "labelSelector" in query
+            if "labelSelector" not in query:
+                if getattr(self, "deny_labels", False):
+                    raise InventoryError("forbidden")
+                return {
+                    "metadata": {"resourceVersion": self.version},
+                    "items": self.nodes + getattr(self, "outside", []),
+                }
             if len(self.nodes) > 1 and "continue" not in query:
                 return {
                     "metadata": {"resourceVersion": "41", "continue": "page+2"},
@@ -1267,6 +1273,314 @@ def test_project_match_and_bound_render_use_exact_applied_mapping(approved_roce)
     assert single["strategy"] == "standard-gpu"
     assert "roce" not in json.dumps(single["manifest"])
     assert single["manifest"]["metadata"]["namespace"] == "chat"
+
+
+ZONE = "topology.kubernetes.io/zone"
+
+
+def _zones(reader):
+    for node, zone in zip(reader.nodes, ("a", "b")):
+        node["metadata"]["labels"].update({ZONE: zone, "rack": "gpu"})
+
+
+def test_selector_subset_and_same_size_drift(approved_roce):
+    service, data, args, _, calls = approved_roce
+    _zones(service.reader)
+    selector = {ZONE: "a"}
+    match = service.match(data, project="kimi-k3", node_selector=selector)
+    (group,) = match["classes"]
+    multi, single = group["entries"]
+    assert multi["decision"] == "incompatible"
+    assert "insufficient_nodes" in {r["code"] for r in multi["reasons"]}
+    assert single["decision"] == "compatible"
+    assert single["placement"]["aggregate"]["eligibleNodes"] == 1
+    assert "private-" not in json.dumps(match)
+    assert (
+        len([p for p in calls if p.startswith("/api/v1/nodes?") and "labelSelector" not in p]) == 1
+    )
+    pin = single["placementRevision"]
+    single_args = dict(args, recipe="single", node_selector=selector)
+    result = service.render(data, **single_args, expected_placement=pin)
+    assert result["inputs"]["placement"] == pin
+    approved = service.catalog()["nodeTypes"][0]["nodeSelector"]
+    assert result["manifest"]["spec"]["template"]["nodeSelector"] == {**approved, **selector}
+    assert ZONE not in approved
+    for node, zone in zip(service.reader.nodes, ("b", "a")):
+        node["metadata"]["labels"][ZONE] = zone
+    with pytest.raises(InventoryError, match="placement_revision_changed"):
+        service.render(data, **single_args, expected_placement=pin)
+    updated = service.render(data, **single_args)
+    assert updated["inputs"]["binding"] == result["inputs"]["binding"]
+    assert updated["manifestDigest"] == result["manifestDigest"]
+    assert (
+        updated["compatibility"]["evaluatedRevision"]
+        != result["compatibility"]["evaluatedRevision"]
+    )
+
+
+def test_partial_overlap_superset_and_selector_errors(approved_roce):
+    service, data, args, _, _ = approved_roce
+    _zones(service.reader)
+    service.reader.outside = [
+        dict(metadata=dict(uid="private-outside", labels={ZONE: "b", "rack": "gpu"}))
+    ]
+
+    def render(terms):
+        return service.render(data, **dict(args, recipe="single"), node_selector=terms)
+
+    partial = render({ZONE: "b"})
+    assert partial["compatibility"]["decision"] == "compatible_with_warnings"
+    assert [r["code"] for r in partial["compatibility"]["reasons"]] == ["selector_partial_overlap"]
+    assert partial["compatibility"]["placement"]["aggregate"]["eligibleNodes"] == 1
+    pool = service.catalog()["nodeTypes"][0]["nodeSelector"]
+    assert partial["manifest"]["spec"]["template"]["nodeSelector"] == {**pool, ZONE: "b"}
+    for terms in ({}, pool, {"rack": "gpu"}, {"nvidia.com/gpu.product": "NVIDIA-H200"}):
+        result = render(terms)
+        assert result["compatibility"]["decision"] == "compatible"
+        assert result["manifest"]["spec"]["template"]["nodeSelector"] == {**pool, **terms}
+    for terms, code in [
+        ({ZONE: "other"}, "selector_no_overlap"),
+        ({"nvidia.com/gpu.count": "4"}, "selector_conflict"),
+    ]:
+        result = render(terms)
+        assert "manifest" not in result
+        assert result["compatibility"]["decision"] == "incompatible"
+        assert result["compatibility"]["reasons"][0]["code"] == code
+    service.reader.deny_labels = True
+    unavailable = render({ZONE: "a"})
+    assert "manifest" not in unavailable
+    assert unavailable["compatibility"]["decision"] == "indeterminate"
+    assert unavailable["compatibility"]["reasons"][0]["code"] == "selector_unresolved"
+
+
+def test_selector_spanning_classes_never_combines_nodes(shared_cluster):
+    service, rows, _, edit, _ = shared_cluster
+    for i, node in enumerate(service.reader.nodes):
+        node["metadata"]["labels"].update(
+            {"node.kubernetes.io/instance-type": f"type-{i}", ZONE: "same"}
+        )
+    classes = service.refresh(rows)["classes"]
+    edit(
+        [
+            dict(name=c["hardware"]["instanceType"], classId=c["classId"], formFactor="SXM")
+            for c in classes
+        ]
+    )
+    service.apply(service.review()["revision"])
+    result = service.match(matching_catalog(), project="kimi-k3", node_selector={ZONE: "same"})
+    assert len(result["classes"]) == 2
+    for group in result["classes"]:
+        multi, single = group["entries"]
+        assert multi["decision"] == "incompatible" and any(
+            r["code"] == "insufficient_nodes" for r in multi["reasons"]
+        )
+        assert single["decision"] == "compatible"
+        placement = single["placement"]["aggregate"]
+        assert placement["eligibleNodes"] == 1
+        assert placement["nodeSelector"]["node.kubernetes.io/instance-type"] == group["nodeType"]
+
+
+def test_role_selectors_and_original_recipe_placement(approved_roce):
+    service, data, args, _, _ = approved_roce
+    _zones(service.reader)
+    entry = data["entries"][0]
+    manifest = load_yaml(SOURCE)
+    manifest["spec"]["template"]["nodeSelector"] = {ZONE: "a"}
+    body = yaml.safe_dump(manifest)
+    entry["artifacts"] = [dict(body=body, sha256=digest(body.encode())[7:])]
+
+    def render(terms):
+        return service.render(data, **args, replay_ports=8, role_selectors=terms)
+
+    result = render({"worker": {ZONE: "b"}})
+    assert result["manifest"]["spec"]["template"]["nodeSelector"][ZONE] == "a"
+    assert result["manifest"]["spec"]["worker"]["nodeSelector"][ZONE] == "b"
+    for roles, code in [
+        ({"worker": {ZONE: "a"}}, "insufficient_nodes"),
+        ({"leader": {ZONE: "b"}}, "selector_conflict"),
+        ({"aggregate": {ZONE: "b"}}, "unsupported_placement_role"),
+    ]:
+        result = render(roles)
+        assert "manifest" not in result
+        assert code in {r["code"] for r in result["compatibility"]["reasons"]}
+
+
+REQUIRED = "requiredDuringSchedulingIgnoredDuringExecution"
+
+
+def _expr(key, operator, *values):
+    return dict(key=key, operator=operator, values=list(values))
+
+
+def _required(*branches):
+    return dict(nodeSelectorTerms=[dict(matchExpressions=branch) for branch in branches])
+
+
+def test_required_affinity_combines_recipe_common_and_role(approved_roce, capsys):
+    from inference_hardware_adapter.cli import _print_render
+
+    service, data, args, _, _ = approved_roce
+    _zones(service.reader)
+    entry = data["entries"][0]
+    manifest = load_yaml(SOURCE)
+    recipe = _required([_expr(ZONE, "In", "a")], [_expr("other", "Exists")])
+    manifest["spec"]["template"]["affinity"] = {"nodeAffinity": {REQUIRED: recipe}}
+    body = yaml.safe_dump(manifest)
+    entry["artifacts"] = [dict(body=body, sha256=digest(body.encode())[7:])]
+    common = _required(
+        [_expr(ZONE, "In", "a", "b"), _expr("maintenance", "DoesNotExist")],
+        [_expr("rack", "In", "gpu")],
+    )
+    roles = {
+        "leader": _required([_expr("rack", "Exists")]),
+        "worker": _required([_expr(ZONE, "NotIn", "a")]),
+    }
+    options = dict(required_affinity=common, role_affinities=roles, node_selector={"rack": "gpu"})
+    multi = service.match(data, project=args["project"], **options)["classes"][0]["entries"][0]
+    pin = multi["placementRevision"]
+    result = service.render(data, **args, replay_ports=8, expected_placement=pin, **options)
+    assert result["inputs"]["placement"] == pin
+    assert [r["eligibleNodes"] for r in multi["placement"].values()] == [1, 1]
+    spec = result["manifest"]["spec"]
+    approved = service.catalog()["nodeTypes"][0]["nodeSelector"]
+    for key, role in (("template", "leader"), ("worker", "worker")):
+        assert spec[key]["nodeSelector"] == {**approved, "rack": "gpu"}
+        terms = spec[key]["affinity"]["nodeAffinity"][REQUIRED]["nodeSelectorTerms"]
+        role_expr = roles[role]["nodeSelectorTerms"][0]["matchExpressions"]
+        source = recipe["nodeSelectorTerms"] if role == "leader" else [{"matchExpressions": []}]
+        assert terms == [
+            {
+                "matchExpressions": original["matchExpressions"]
+                + branch["matchExpressions"]
+                + role_expr
+            }
+            for original in source
+            for branch in common["nodeSelectorTerms"]
+        ]
+    _print_render(result, "yaml")
+    assert load_yaml(capsys.readouterr().out.encode()) == result["manifest"]
+    roles["worker"] = _required([_expr(ZONE, "In", "b")])
+    with pytest.raises(InventoryError, match="placement_revision_changed"):
+        service.render(data, **args, replay_ports=8, expected_placement=pin, **options)
+    roles["worker"] = _required([_expr(ZONE, "In", "a")])
+    blocked = service.render(data, **args, replay_ports=8, **options)
+    assert "manifest" not in blocked
+    assert "insufficient_nodes" in {r["code"] for r in blocked["compatibility"]["reasons"]}
+
+
+def test_required_affinity_operators_and_membership(approved_roce):
+    service, data, args, _, _ = approved_roce
+    _zones(service.reader)
+    a, b = [node["metadata"]["labels"] for node in service.reader.nodes]
+    a.update(rank="10", reserved="")
+    b.update(rank="fast")
+    service.reader.outside = [
+        dict(metadata=dict(uid="private-other", labels={ZONE: "a", "rank": "10"}))
+    ]
+
+    def render(rule, **kwargs):
+        return service.render(data, **dict(args, recipe="single"), required_affinity=rule, **kwargs)
+
+    numeric = _required(
+        [_expr("rank", "Gt", "9"), _expr("rank", "Lt", "11")], [_expr("reserved", "Exists")]
+    )
+    result = render(numeric)
+    assert result["compatibility"]["placement"]["aggregate"]["eligibleNodes"] == 1
+    assert result["compatibility"]["reasons"][0]["code"] == "selector_partial_overlap"
+    assert "private-" not in json.dumps(result)
+    missing = _required([_expr("reserved", "NotIn", ""), _expr("reserved", "DoesNotExist")])
+    assert render(missing)["compatibility"]["placement"]["aggregate"]["eligibleNodes"] == 1
+    for rule in (
+        _required([]),
+        _required(
+            [_expr(ZONE, "In", "a"), _expr("reserved", "DoesNotExist"), _expr("rack", "Exists")]
+        ),
+        _required([_expr("rank", "Gt", "10")]),
+        _required([_expr("rank", "Lt", "10")]),
+        _required([_expr("absent", "Exists")]),
+        _required([_expr("absent", "In", "")]),
+    ):
+        rejected = render(rule)
+        assert "manifest" not in rejected
+        assert rejected["compatibility"]["decision"] == "incompatible"
+    pin = result["inputs"]["placement"]
+    a.pop("reserved")
+    a["rank"], b["rank"] = "fast", "10"
+    with pytest.raises(InventoryError, match="placement_revision_changed"):
+        render(numeric, expected_placement=pin)
+    service.reader.deny_labels = True
+    assert render(numeric)["compatibility"]["decision"] == "indeterminate"
+
+
+def test_affinity_invalid_and_unsupported_rules(approved_roce):
+    service, data, args, _, _ = approved_roce
+    for rule in (
+        {"nodeSelectorTerms": []},
+        {"nodeSelectorTerms": [{"matchFields": []}]},
+        *(
+            _required([expr])
+            for expr in [
+                _expr("bad key", "Exists"),
+                _expr("x", "In"),
+                _expr("x", "NotIn"),
+                _expr("x", "Exists", "1"),
+                _expr("x", "DoesNotExist", "1"),
+                _expr("x", "Gt", "a"),
+                _expr("x", "Gt", 1),
+                _expr("x", "Lt", "1", "2"),
+                _expr("x", "Gt", str(2**63)),
+                _expr("x", "Equals", "a"),
+            ]
+        ),
+    ):
+        with pytest.raises(ValueError):
+            service.match(data, required_affinity=rule)
+    many = _required(*([_expr("rack", "Exists")] for _ in range(17)))
+    blocked = service.render(
+        data, **args, replay_ports=8, required_affinity=many, role_affinities={"worker": many}
+    )
+    assert "manifest" not in blocked
+    assert "unsupported_affinity" in {r["code"] for r in blocked["compatibility"]["reasons"]}
+    for affinity in (
+        {"podAffinity": {}},
+        {"nodeAffinity": {"preferredDuringSchedulingIgnoredDuringExecution": []}},
+    ):
+        manifest = load_yaml(SOURCE)
+        manifest["spec"]["worker"]["affinity"] = affinity
+        body = yaml.safe_dump(manifest)
+        data["entries"][0]["artifacts"] = [dict(body=body, sha256=digest(body.encode())[7:])]
+        blocked = service.render(data, **args, replay_ports=8)
+        assert "manifest" not in blocked
+        assert blocked["compatibility"]["decision"] == "unsupported"
+
+
+def test_live_narrowing_uses_constrained_capacity_not_pool_floor(pool):
+    reader, p = pool
+    _zones(reader)
+    reader.nodes[0]["status"]["allocatable"]["cpu"] = "1"
+    reader.nodes[1]["status"]["allocatable"]["memory"] = "900Gi"
+    manifest = load_yaml(SOURCE)
+    manifest["spec"]["template"]["containers"][0]["resources"]["requests"]["cpu"] = "1"
+    body = yaml.safe_dump(manifest).encode()
+    p["source"]["artifactDigest"] = digest(body)
+    rev = inspect(reader, p)["revision"]
+
+    def result(leader, worker):
+        return adapt(
+            body,
+            p,
+            reader=reader,
+            approved=[rev],
+            role_selectors={"leader": {ZONE: leader}, "worker": {ZONE: worker}},
+        )
+
+    assert "manifest" in result("a", "b")
+    bad = result("b", "a")
+    assert "manifest" not in bad
+    assert any(
+        r["role"] == "worker" and r["code"] == "insufficient_cpu"
+        for r in bad["compatibility"]["reasons"]
+    )
 
 
 def test_shared_render_never_guesses_or_falls_back(approved_roce):
