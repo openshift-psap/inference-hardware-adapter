@@ -1,0 +1,40 @@
+name: Transfer verified images
+on:
+  push:
+    branches: [task-package-transfer]
+    paths: [.github/workflows/transfer-packages.yml]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  mirror:
+    if: github.repository == 'openshift-psap/inference-hardware-adapter'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: rhaii-inventory
+            tag: sha-d25ceadc667b32919e862f4674b54d4bfd62acfd
+            digest: sha256:d9188e6107aa191180d098d40298a6be644a4e3cefa49c9aecfa0df02f364610
+          - name: inference-hardware-adapter
+            tag: v0.1.0-alpha.5
+            digest: sha256:ee947ee417940311a4098f416902a52b39b2358eb7dd45849b43c1fd043b3db9
+    steps:
+      - name: Copy immutable image and verify destination
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NAME: ${{ matrix.name }}
+          TAG: ${{ matrix.tag }}
+          DIGEST: ${{ matrix.digest }}
+        run: |
+          set -euo pipefail
+          command -v skopeo || (sudo apt-get update && sudo apt-get install -y skopeo)
+          src="docker://ghcr.io/thameem-abbas/$NAME@$DIGEST"
+          dst="docker://ghcr.io/openshift-psap/$NAME"
+          auth="$RUNNER_TEMP/registry.json"
+          echo "$GH_TOKEN" | skopeo login --authfile "$auth" -u "$GITHUB_ACTOR" --password-stdin ghcr.io
+          skopeo copy --preserve-digests --src-no-creds --dest-authfile "$auth" "$src" "$dst:$TAG"
+          skopeo inspect --authfile "$auth" --raw "$dst:$TAG" | sha256sum -c <(echo "${DIGEST#sha256:}  -")
+          gh api "orgs/openshift-psap/packages/container/$NAME" --jq '[.visibility,.repository.full_name]'
